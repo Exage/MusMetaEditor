@@ -1,491 +1,251 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
 import {
-  readTracksMetadata,
-  writeTracksMetadata,
-} from '@/app/shared/api/requests/tracks-metadata.requests'
-import type { TrackMetadataFormValues } from '@/app/shared/interface'
-import type { TTrackCoverMode } from '@/app/shared/api/types'
-import { MAX_AUDIO_FILE_SIZE, MAX_AUDIO_FILES, MAX_AUDIO_TOTAL_SIZE } from '@/app/shared/constants'
-
-const ACCEPTED_AUDIO_MIME_TYPES = new Set(['audio/mpeg', 'audio/mp3'])
-
-export type TrackItem = {
-  id: string
-  file: File
-  fileName: string
-  fileSize: number
-  metadata: TrackMetadataFormValues['metadata'] | null
-  initialMetadata: TrackMetadataFormValues['metadata'] | null
-  cover: TrackMetadataFormValues['cover'] | null
-  error: string | null
-  errorSource: 'read' | 'write' | null
-  isMetadataOpen: boolean
-  status: 'selected' | 'reading' | 'read' | 'error'
-}
-
-type ReadTrackItem = TrackItem & {
-  metadata: TrackMetadataFormValues['metadata']
-  status: 'read'
-}
+  MAX_AUDIO_FILE_SIZE,
+  MAX_AUDIO_FILES,
+  MAX_AUDIO_TOTAL_SIZE,
+  SUPPORTED_AUDIO_FORMATS,
+} from '@/app/shared/constants'
+import type { TrackReadItem } from './home.types'
+import { AudioProcessingWorkerClient } from './workers/audio-processing.worker-client'
 
 let trackIdCounter = 0
 
-const isReadTrack = (track: TrackItem): track is ReadTrackItem =>
-  track.status === 'read' && track.metadata !== null
+const createTrackId = () => `track_${Date.now()}_${++trackIdCounter}`
 
-const createTrackFromFile = (file: File, status: TrackItem['status'] = 'selected'): TrackItem => {
-  trackIdCounter += 1
-
-  return {
-    id: `track_${Date.now()}_${trackIdCounter}`,
-    file,
-    fileName: file.name,
-    fileSize: file.size,
-    metadata: null,
-    initialMetadata: null,
-    cover: null,
-    error: null,
-    errorSource: null,
-    isMetadataOpen: false,
-    status,
-  }
+const logQueue = (event: string, details: Record<string, unknown> = {}) => {
+  console.info('[Home audio queue]', event, details)
 }
-
-const getTrackFileValidationError = (
-  file: File,
-  nextTotalSizeAfterAdd: number,
-  candidateIndex: number
-) => {
-  if (!ACCEPTED_AUDIO_MIME_TYPES.has(file.type) && !file.name.toLowerCase().endsWith('.mp3')) {
-    return `"${file.name}" is not a supported audio format`
-  }
-
-  if (file.size > MAX_AUDIO_FILE_SIZE) {
-    return `"${file.name}" is too large`
-  }
-
-  if (nextTotalSizeAfterAdd > MAX_AUDIO_TOTAL_SIZE) {
-    return `"${file.name}" would exceed the batch size limit`
-  }
-
-  if (candidateIndex + 1 > MAX_AUDIO_FILES) {
-    return 'Track limit exceeded'
-  }
-
-  return null
-}
-
-export type TAlbumMetadataMode = 'per-track' | 'all-tracks'
 
 export function useHomeScreenHook() {
-  const [tracks, setTracks] = useState<TrackItem[]>([])
-  const [coverMode, setCoverMode] = useState<TTrackCoverMode>('keep-per-track')
-  const [batchCover, setBatchCover] = useState<TrackMetadataFormValues['cover'] | null>(null)
-  const [albumMetadataMode, setAlbumMetadataMode] = useState<TAlbumMetadataMode>('per-track')
-  const [batchAlbumTitle, setBatchAlbumTitle] = useState('')
-  const [batchAlbumArtist, setBatchAlbumArtist] = useState('')
-  const [batchYear, setBatchYear] = useState('')
-  const [isSaving, setIsSaving] = useState<boolean>(false)
-  const [batchError, setBatchError] = useState<string | null>(null)
+  const [tracks, setTracks] = useState<TrackReadItem[]>([])
 
-  const inputRef = useRef<HTMLInputElement>(null)
-  const batchCoverInputRef = useRef<HTMLInputElement>(null)
+  console.log(tracks)
 
-  const readTracks = useMemo(() => tracks.filter(isReadTrack), [tracks])
-  const canSave =
-    readTracks.length > 0 && (coverMode !== 'replace-all' || Boolean(batchCover?.file))
+  const workerClientRef = useRef<AudioProcessingWorkerClient | null>(null)
+  const filesByTrackIdRef = useRef(new Map<string, File>())
+  const pendingTrackIdsRef = useRef<string[]>([])
+  const isQueueRunningRef = useRef(false)
+  const coverPreviewUrlsRef = useRef(new Map<string, string>())
 
-  const readTracksBatch = async (tracksToRead: TrackItem[]) => {
-    if (tracksToRead.length === 0) {
+  const processQueuedTracks = async () => {
+    const client = workerClientRef.current
+
+    if (!client) {
+      logQueue('cannot start: worker client is unavailable')
+
       return
     }
 
+    if (isQueueRunningRef.current) {
+      logQueue('start skipped: queue is already running', {
+        pendingCount: pendingTrackIdsRef.current.length,
+      })
+
+      return
+    }
+
+    isQueueRunningRef.current = true
+    logQueue('started', { pendingCount: pendingTrackIdsRef.current.length })
+
     try {
-      const formData = new FormData()
-      const trackIdsByRequestIndex = tracksToRead.map((track) => track.id)
+      while (pendingTrackIdsRef.current.length > 0) {
+        const trackId = pendingTrackIdsRef.current[0]
+        const file = filesByTrackIdRef.current.get(trackId)
 
-      for (const track of tracksToRead) {
-        formData.append('files', track.file)
-      }
+        if (!file) {
+          pendingTrackIdsRef.current.shift()
+          console.warn('[Home audio queue] removed missing track file', { trackId })
+          continue
+        }
 
-      const response = await readTracksMetadata(formData)
-
-      setTracks((prev) =>
-        prev.map((track) => {
-          const requestIndex = trackIdsByRequestIndex.indexOf(track.id)
-
-          if (requestIndex === -1) {
-            return track
-          }
-
-          const successItem = response.tracks.find((item) => item.index === requestIndex)
-          const errorItem = response.errors.find((item) => item.index === requestIndex)
-
-          if (successItem) {
-            return {
-              ...track,
-              metadata: successItem.metadata,
-              initialMetadata: successItem.metadata,
-              cover: successItem.cover,
-              error: null,
-              errorSource: null,
-              status: 'read' as const,
-            }
-          }
-
-          if (errorItem) {
-            return {
-              ...track,
-              error: errorItem.error,
-              errorSource: 'read' as const,
-              status: 'error' as const,
-            }
-          }
-
-          return track
+        pendingTrackIdsRef.current.shift()
+        logQueue('reading started', {
+          trackId,
+          pendingCount: pendingTrackIdsRef.current.length,
         })
-      )
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to read metadata'
 
-      setBatchError(message)
-
-      setTracks((prev) =>
-        prev.map((track) =>
-          tracksToRead.some((toRead) => toRead.id === track.id)
-            ? {
-                ...track,
-                error: message,
-                errorSource: 'read' as const,
-                status: 'error' as const,
-              }
-            : track
+        setTracks((prev) =>
+          prev.map((track) =>
+            track.id === trackId
+              ? {
+                  id: track.id,
+                  fileName: track.fileName,
+                  fileSize: track.fileSize,
+                  status: 'reading' as const,
+                }
+              : track
+          )
         )
-      )
+
+        try {
+          const result = await client.read(file)
+          logQueue('reading succeeded', { trackId })
+
+          const previewUrl = result.cover
+            ? URL.createObjectURL(new Blob([result.cover.data], { type: result.cover.mimeType }))
+            : null
+
+          if (previewUrl) {
+            coverPreviewUrlsRef.current.set(trackId, previewUrl)
+          }
+
+          setTracks((prev) =>
+            prev.map((track) =>
+              track.id === trackId
+                ? {
+                    id: trackId,
+                    fileName: result.fileName,
+                    fileSize: result.fileSize,
+                    status: 'success' as const,
+                    mimeType: result.mimeType,
+                    metadata: result.metadata,
+                    coverPreviewUrl: previewUrl,
+                  }
+                : track
+            )
+          )
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            (error.message === 'Audio reading was cancelled' ||
+              error.message === 'Audio worker was disposed')
+          ) {
+            console.warn('[Home audio queue] reading interrupted', { trackId })
+
+            return
+          }
+
+          console.error('[Home audio queue] reading failed', {
+            trackId,
+            errorType: error instanceof Error ? error.name : typeof error,
+          })
+
+          setTracks((prev) =>
+            prev.map((track) =>
+              track.id === trackId
+                ? {
+                    id: trackId,
+                    fileName: track.fileName,
+                    fileSize: track.fileSize,
+                    status: 'error' as const,
+                    message: error instanceof Error ? error.message : 'Failed to read metadata',
+                  }
+                : track
+            )
+          )
+        }
+      }
+    } finally {
+      isQueueRunningRef.current = false
+      logQueue('stopped', { pendingCount: pendingTrackIdsRef.current.length })
+
+      // A track can be queued after the loop sees an empty queue but before this flag resets.
+      if (pendingTrackIdsRef.current.length > 0) {
+        logQueue('restarting to process tracks added during shutdown', {
+          pendingCount: pendingTrackIdsRef.current.length,
+        })
+        void processQueuedTracks()
+      }
     }
   }
 
-  const handleAddTracks = (files: File[]) => {
-    const currentTotalSize = tracks.reduce((size, track) => size + track.file.size, 0)
-    let pendingTotalSize = currentTotalSize
-    let candidateIndex = tracks.length
-    const errors: string[] = []
-    const acceptedTracks: TrackItem[] = []
+  const handleAddTracks = (fileList: FileList) => {
+    const files = Array.from(fileList)
+    logQueue('files selected', { selectedCount: files.length })
+
+    const currentFiles = Array.from(filesByTrackIdRef.current.values())
+    let pendingTotalSize = currentFiles.reduce((size, file) => size + file.size, 0)
+    let candidateIndex = currentFiles.length
+    const acceptedTracks: TrackReadItem[] = []
 
     for (const file of files) {
-      const nextTotalSizeAfterAdd = pendingTotalSize + file.size
-      const validationError = getTrackFileValidationError(
-        file,
-        nextTotalSizeAfterAdd,
-        candidateIndex
+      if (candidateIndex >= MAX_AUDIO_FILES) {
+        break
+      }
+
+      const hasSupportedMimeType = SUPPORTED_AUDIO_FORMATS.mp3.mimeTypes.includes(
+        file.type as (typeof SUPPORTED_AUDIO_FORMATS.mp3.mimeTypes)[number]
+      )
+      const hasSupportedExtension = SUPPORTED_AUDIO_FORMATS.mp3.extensions.some((ext) =>
+        file.name.toLowerCase().endsWith(`.${ext}`)
       )
 
-      if (validationError) {
-        errors.push(validationError)
-
+      if (!hasSupportedMimeType && !hasSupportedExtension) {
         continue
       }
 
-      acceptedTracks.push(createTrackFromFile(file, 'reading'))
-      pendingTotalSize = nextTotalSizeAfterAdd
+      if (file.size > MAX_AUDIO_FILE_SIZE) {
+        continue
+      }
+
+      pendingTotalSize += file.size
+
+      if (pendingTotalSize > MAX_AUDIO_TOTAL_SIZE) {
+        continue
+      }
+
+      const trackId = createTrackId()
+
+      filesByTrackIdRef.current.set(trackId, file)
+      pendingTrackIdsRef.current.push(trackId)
+      logQueue('track queued', {
+        trackId,
+        pendingCount: pendingTrackIdsRef.current.length,
+      })
+
+      acceptedTracks.push({
+        id: trackId,
+        fileName: file.name,
+        fileSize: file.size,
+        status: 'queued',
+      })
+
       candidateIndex += 1
     }
 
-    if (errors.length > 0) {
-      const uniqueErrors = Array.from(new Set(errors))
-
-      setBatchError(uniqueErrors.join('; '))
-    } else {
-      setBatchError(null)
-    }
+    logQueue('selection accepted', {
+      acceptedCount: acceptedTracks.length,
+      pendingCount: pendingTrackIdsRef.current.length,
+    })
 
     if (acceptedTracks.length > 0) {
-      if (tracks.length + acceptedTracks.length === 1) {
-        setCoverMode('replace-all')
-      }
-
       setTracks((prev) => [...prev, ...acceptedTracks])
-      void readTracksBatch(acceptedTracks)
-    }
-  }
-
-  const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const incomingFiles = Array.from(event.currentTarget.files ?? [])
-
-    handleAddTracks(incomingFiles)
-    event.currentTarget.value = ''
-  }
-
-  const handleTrackClear = (trackId: string) => {
-    if (tracks.filter((track) => track.id !== trackId).length === 1) {
-      setCoverMode('replace-all')
     }
 
-    setTracks((prev) => prev.filter((track) => track.id !== trackId))
-  }
-
-  const handleTracksSave = async () => {
-    if (!canSave || isSaving) {
-      return
-    }
-
-    setIsSaving(true)
-    setBatchError(null)
-
-    try {
-      const formData = new FormData()
-      const readTrackIds = readTracks.map((track) => track.id)
-
-      for (const track of readTracks) {
-        formData.append('files', track.file)
-      }
-
-      const assembleMetadata = (
-        metadata: TrackMetadataFormValues['metadata']
-      ): TrackMetadataFormValues['metadata'] => {
-        if (readTracks.length === 1) {
-          return {
-            ...metadata,
-            album: metadata.title,
-            albumArtist: metadata.artist,
-          }
-        }
-
-        if (albumMetadataMode !== 'all-tracks') {
-          return metadata
-        }
-
-        const parsedBatchYear = batchYear.trim() !== '' ? Number(batchYear) : undefined
-        const batchYearValue =
-          parsedBatchYear !== undefined && Number.isFinite(parsedBatchYear)
-            ? parsedBatchYear
-            : undefined
-
-        return {
-          ...metadata,
-          album: batchAlbumTitle,
-          albumArtist: batchAlbumArtist,
-          ...(batchYearValue !== undefined ? { year: batchYearValue } : {}),
-        }
-      }
-
-      formData.append(
-        'tracks',
-        JSON.stringify(
-          readTracks.map((track, index) => ({
-            index,
-            metadata: assembleMetadata(track.metadata),
-          }))
-        )
-      )
-
-      formData.append('coverMode', coverMode)
-
-      if (albumMetadataMode === 'all-tracks' && batchAlbumTitle.trim()) {
-        formData.append('archiveName', batchAlbumTitle.trim())
-      } else {
-        const firstAlbum = readTracks.find((track) => track.metadata?.album)?.metadata?.album
-
-        if (firstAlbum?.trim()) {
-          formData.append('archiveName', firstAlbum.trim())
-        }
-      }
-
-      if (coverMode === 'replace-all' && batchCover?.file) {
-        formData.append('cover', batchCover.file)
-
-        if (batchCover.description) {
-          formData.append('coverDescription', batchCover.description)
-        }
-      }
-
-      const downloadedFile = await writeTracksMetadata(formData)
-
-      const url = URL.createObjectURL(downloadedFile.blob)
-      const link = document.createElement('a')
-
-      link.href = url
-      link.download = downloadedFile.fileName ?? 'album.zip'
-      link.click()
-
-      URL.revokeObjectURL(url)
-
-      setTracks((prev) =>
-        prev.map((track) => {
-          if (!readTrackIds.includes(track.id) || !track.metadata) {
-            return track
-          }
-
-          const savedMetadata = assembleMetadata(track.metadata)
-
-          return {
-            ...track,
-            metadata: albumMetadataMode === 'all-tracks' ? savedMetadata : track.metadata,
-            initialMetadata: savedMetadata,
-            cover:
-              coverMode === 'replace-all'
-                ? batchCover
-                : coverMode === 'remove-all'
-                  ? null
-                  : track.cover,
-            error: null,
-            errorSource: null,
-          }
-        })
-      )
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to save metadata'
-
-      setBatchError(message)
-    } finally {
-      setIsSaving(false)
-    }
-  }
-
-  const handleTrackEditToggle = (trackId: string) => {
-    setTracks((prev) =>
-      prev.map((track) =>
-        track.id === trackId
-          ? {
-              ...track,
-              isMetadataOpen: !track.isMetadataOpen,
-            }
-          : track
-      )
-    )
-  }
-
-  const handleTrackMetadataChange = (
-    trackId: string,
-    field: keyof TrackMetadataFormValues['metadata'],
-    value: TrackMetadataFormValues['metadata'][keyof TrackMetadataFormValues['metadata']]
-  ) => {
-    setTracks((prev) =>
-      prev.map((track) => {
-        if (track.id !== trackId || !track.metadata) {
-          return track
-        }
-
-        return {
-          ...track,
-          metadata: {
-            ...track.metadata,
-            [field]: value,
-          },
-        }
+    if (!isQueueRunningRef.current && pendingTrackIdsRef.current.length > 0) {
+      logQueue('starting queue after selection', {
+        pendingCount: pendingTrackIdsRef.current.length,
       })
-    )
-  }
-
-  const handleTrackMetadataCancel = (trackId: string) => {
-    setTracks((prev) =>
-      prev.map((track) => {
-        if (track.id !== trackId || !track.initialMetadata) {
-          return track
-        }
-
-        return {
-          ...track,
-          metadata: track.initialMetadata,
-        }
-      })
-    )
-  }
-
-  const handleTrackReorder = (trackId: string, nextPosition: number) => {
-    setTracks((prev) => {
-      const currentIndex = prev.findIndex((track) => track.id === trackId)
-
-      if (currentIndex === -1) {
-        return prev
-      }
-
-      const clampedPosition = Math.max(1, Math.min(prev.length, nextPosition))
-      const nextIndex = clampedPosition - 1
-
-      if (nextIndex === currentIndex) {
-        return prev
-      }
-
-      const nextTracks = [...prev]
-      const [movedTrack] = nextTracks.splice(currentIndex, 1)
-
-      nextTracks.splice(nextIndex, 0, movedTrack)
-
-      return nextTracks
-    })
-  }
-
-  const handleCoverModeChange = (nextMode: TTrackCoverMode) => {
-    setCoverMode(nextMode)
-  }
-
-  const handleBatchCoverAdd = (file: File) => {
-    if (batchCover?.previewUrl?.startsWith('blob:')) {
-      URL.revokeObjectURL(batchCover.previewUrl)
+      processQueuedTracks()
     }
-
-    const previewUrl = URL.createObjectURL(file)
-
-    setBatchCover({
-      file,
-      previewUrl,
-      mimeType: file.type as 'image/jpeg' | 'image/png' | 'image/webp',
-    })
-  }
-
-  const handleBatchCoverRemove = () => {
-    if (batchCover?.previewUrl?.startsWith('blob:')) {
-      URL.revokeObjectURL(batchCover.previewUrl)
-    }
-
-    setBatchCover(null)
-  }
-
-  const handleBatchCoverFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0]
-
-    if (file) {
-      handleBatchCoverAdd(file)
-    }
-
-    event.currentTarget.value = ''
   }
 
   useEffect(() => {
+    const client = new AudioProcessingWorkerClient()
+    const currentCoverUrls = coverPreviewUrlsRef.current
+    const currentFiles = filesByTrackIdRef.current
+
+    workerClientRef.current = client
+    logQueue('worker client initialized')
+
     return () => {
-      if (batchCover?.previewUrl?.startsWith('blob:')) {
-        URL.revokeObjectURL(batchCover.previewUrl)
+      for (const url of currentCoverUrls.values()) {
+        URL.revokeObjectURL(url)
       }
+
+      currentCoverUrls.clear()
+      currentFiles.clear()
+      pendingTrackIdsRef.current = []
+      client.dispose()
+      workerClientRef.current = null
+      logQueue('worker client disposed')
     }
-  }, [batchCover?.previewUrl])
+  }, [])
 
   return {
-    albumMetadataMode,
-    batchAlbumArtist,
-    batchAlbumTitle,
-    batchCover,
-    batchCoverInputRef,
-    batchError,
-    batchYear,
-    canSave,
-    coverMode,
-    inputRef,
-    isSaving,
     tracks,
-    handleBatchCoverFileChange,
-    handleBatchCoverRemove,
-    handleCoverModeChange,
-    handleFileChange,
-    handleTrackClear,
-    handleTrackEditToggle,
-    handleTrackMetadataCancel,
-    handleTrackMetadataChange,
-    handleTrackReorder,
-    handleTracksSave,
-    setAlbumMetadataMode,
-    setBatchAlbumArtist,
-    setBatchAlbumTitle,
-    setBatchYear,
+    handleAddTracks,
   }
 }

@@ -11,6 +11,8 @@ Use this skill when creating or changing Next.js API route handlers or client AP
 
 Keep API routes explicit, readable, and aligned with the project structure.
 
+Selected MP3 files, embedded covers, and generated archives are processed locally in a browser Worker. Do not create or retain an API route that proxies those binary files through a Vercel Function.
+
 ## Location
 
 API route handlers live in:
@@ -86,14 +88,16 @@ Return clear API errors for:
 
 Do not leak internal stack traces to the client.
 
-## File constraints
+## Local audio constraints
+
+These are client-side selection and memory limits, not API request-body allowances. Do not send these files through a route handler.
 
 Current limits:
 
 - audio file: 20 MB
 - cover file: 5 MB
 - batch audio files: 20 files
-- total batch upload: 200 MB
+- total selected batch: 200 MB
 
 Current supported formats:
 
@@ -113,3 +117,4 @@ Check:
 - Server-only utilities stay server-only.
 - Shared response types do not import `NextResponse`.
 - Client request wrappers are updated when needed.
+- The route does not proxy local audio-processing input or output.

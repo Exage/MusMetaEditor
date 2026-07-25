@@ -1,6 +1,6 @@
 ---
 name: screens
-description: Use when creating or changing MusMetaEdit browser routes, page.tsx files, screen components, screen hooks, or screen-local components.
+description: Use when creating or changing MusMetaEdit browser routes, page.tsx files, screen components, screen hooks, screen-local components, or screen-owned Web Workers.
 ---
 
 # Skill: Screens
@@ -110,6 +110,21 @@ only for pure helpers used by this screen.
 
 Move helpers to `app/shared/` only when they are reused by multiple features.
 
+## Screen-local workers
+
+When a screen needs CPU-heavy browser processing, create a local worker directory:
+
+```txt
+app/screens/<screen-name>/workers/
+  <feature>.worker.ts
+  <feature>.worker-client.ts
+  <feature>.types.ts
+```
+
+Keep the Worker entry point separate from the main thread. The `*.worker-client.ts` file owns worker creation, message correlation, progress, cancellation, recreation after failure, and disposal. Keep worker lifecycle, queues, and operation state in the screen hook; components receive state and callbacks only.
+
+Do not place Workers in `lib/`: that folder is for pure screen-local helpers.
+
 ## Types and constants
 
 Keep small local types and constants inside the component or hook when that is clearer.
@@ -126,3 +141,5 @@ Check:
 - JSX is in the component.
 - Local components are not extracted too early.
 - Screen-local helpers did not get moved to shared utilities without real reuse.
+- CPU-heavy file processing does not run on the UI thread.
+- Screen-owned Workers are terminated on unmount and never created by JSX components.

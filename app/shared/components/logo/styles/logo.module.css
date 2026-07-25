@@ -1,0 +1,10 @@
+@reference '../../../../globals.css';
+
+.AppLogo {
+  @apply inline uppercase text-5xl font-black select-none pointer-events-none leading-none tracking-tight text-violet-50;
+  text-shadow:
+    1px 1px 0 var(--color-violet-300),
+    2px 2px 0 var(--color-violet-400),
+    3px 3px 0 var(--color-violet-500),
+    4px 4px 0 var(--color-violet-600);
+}

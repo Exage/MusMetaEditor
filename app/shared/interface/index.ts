@@ -1,1 +1,6 @@
-export type { TrackCover, TrackMetadata, TrackMetadataFormValues } from './track.interface'
+export type {
+  TrackCover,
+  TrackMetadata,
+  TrackMetadataFormValues,
+  TTrackCoverMode,
+} from './track.interface'

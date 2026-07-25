@@ -41,6 +41,7 @@ app/
       some-screen.hook.ts
       components/                 # optional
       lib/                        # optional
+      workers/                    # optional: browser Worker entry points and client bridge
   shared/
     api/
       requests/                  # direct endpoint calls, no generic overloaded client
@@ -59,6 +60,25 @@ app/
 - No `.ts`/`.tsx` extensions on imports — `moduleResolution: "bundler"` handles it.
 - API routes use the `(api)` route group — does not affect URL path.
 - File and folder names use `kebab-case` across the whole project, not `camelCase`.
+
+## Client-side audio processing
+
+- MP3 metadata reading and writing run locally in the browser. Do not send selected MP3 files, embedded covers, or generated archives through Next.js API routes or Vercel Functions.
+- Run CPU-heavy file work in a Web Worker. Process one audio file at a time; the UI thread only owns state, rendering, and user interaction.
+- Keep worker code local to the owning screen in `app/screens/<screen>/workers/`:
+
+  ```
+  workers/
+    audio-processing.worker.ts         # worker entry point and audio processing only
+    audio-processing.worker-client.ts  # main-thread message bridge and worker lifecycle
+    audio-processing.types.ts          # request and response contracts
+  ```
+
+- `audio-processing.worker.ts` must stay a separate Worker entry point. Do not generate workers from inline strings or Blob URLs.
+- The worker client owns `postMessage`, `jobId` correlation, progress, errors, cancellation, recreation after failure, and disposal on screen unmount. It must not contain MP3 processing logic or React state.
+- Transfer `ArrayBuffer` values between the worker and main thread when possible. Do not retain generated MP3 bytes in React state.
+- Use `Blob` object URLs for cover previews and revoke every URL when a cover is replaced, a track is removed, or the screen unmounts. Do not use base64 for cover previews.
+- Browser and worker code must not import `node-id3`, `sharp`, `Buffer`, `server-only`, Node built-ins, secrets, or server-only utilities.
 
 ## Skills
 
@@ -82,7 +102,7 @@ Client-side API access lives under `app/shared/api/`.
 
 ```
 app/shared/api/
-  requests/  # exported endpoint functions such as readTrackMetadata
+  requests/  # exported direct endpoint functions
   types/     # request body, response body, and shared API response types
   lib/       # internal helpers for response parsing, errors, and file downloads
 ```
@@ -95,6 +115,7 @@ Rules:
 - Route handlers may type their return values with `NextResponse<...>` locally, using shared response body types from `app/shared/api/types`.
 - Put only small reusable implementation helpers in `lib/`, such as parsing JSON API responses, extracting error messages, or parsing downloaded file metadata.
 - UI code should import endpoint functions from `requests/`, not from low-level helpers.
+- This API layer is not used for local MP3 processing. Do not create a request wrapper solely to proxy selected audio files through a server route.
 
 ## Pages / screens structure
 
@@ -109,6 +130,7 @@ app/screens/<name>/
   <name>.hook.ts        # custom hooks (state, callbacks, side effects)
   components/           # optional: smaller UI components used only by this screen
   lib/                  # optional: pure utility functions
+  workers/              # optional: Worker entry point, client bridge, and message types
   other files           # optional: types, constants, helpers when the screen grows
 ```
 
@@ -141,6 +163,7 @@ Rules:
 - Keep the default screen structure minimal: start with `<name>.component.tsx` and `<name>.hook.ts`.
 - Put small local types directly in the component or hook when that keeps the file clearer.
 - `components/`, `lib/`, and any extra files are optional — create them only when the screen grows.
+- Put a browser Worker in `workers/`, not `lib/`. The screen hook owns its lifecycle; screen components never instantiate a Worker directly.
 - If you add code comments, write them in English only.
 - `app/shared/utils/index.ts` is a shared barrel, but it is not automatically safe for Client Components.
 - Only add universal or browser-safe utilities to `app/shared/utils/index.ts`.

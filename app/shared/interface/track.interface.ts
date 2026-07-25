@@ -27,3 +27,5 @@ export interface TrackMetadataFormValues {
   metadata: TrackMetadata
   cover?: TrackCover
 }
+
+export type TTrackCoverMode = 'keep-per-track' | 'replace-all' | 'remove-all'

@@ -50,6 +50,12 @@ Preferred order:
 
 Do not move code to shared utilities just because it looks reusable in theory.
 
+## Worker boundary
+
+Treat a browser Worker as a real execution boundary. Keep the `*.worker.ts` entry point separate from its `*.worker-client.ts` message bridge. Put MP3 parsing, image conversion, and ID3 writing only in the Worker; keep React state, queue ownership, and user interaction in the screen hook.
+
+Create a screen-local `workers/` folder only when the work is genuinely CPU-heavy or binary. Do not create a generic Worker framework or move a Worker into `app/shared/` before it has a second consumer.
+
 ## Comments
 
 - Write code comments in English only.

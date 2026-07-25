@@ -1,6 +1,6 @@
 ---
 name: project-structure
-description: Use when deciding where MusMetaEdit files should live, moving code between folders, or preserving app, screens, shared, and API structure.
+description: Use when deciding where MusMetaEdit files should live, moving code between folders, or preserving app, screens, shared, API, and Web Worker structure.
 ---
 
 # Skill: Project structure
@@ -72,10 +72,13 @@ Use:
 - `<screen-name>.hook.ts` for state, callbacks, side effects, and screen logic.
 - `components/` only for UI parts used by this screen.
 - `lib/` only for pure helpers used by this screen.
+- `workers/` only for browser Worker entry points, their client bridge, and their message types.
 
 Screen component names must use the `Screen` suffix, for example `HomeScreen` or `HelpScreen`.
 
-Do not create `components/`, `lib/`, `types.ts`, or `constants.ts` by default. Create them only when the screen actually grows.
+Do not create `components/`, `lib/`, `workers/`, `types.ts`, or `constants.ts` by default. Create them only when the screen actually grows.
+
+Create `workers/` when the screen has genuine CPU-heavy or binary browser work. Keep `*.worker.ts`, `*.worker-client.ts`, and worker message types together there. Do not move a screen-specific Worker into `app/shared/` without a second real consumer.
 
 ## API routes
 

@@ -1,11 +1,11 @@
 ---
 name: client-server-boundary
-description: Use when working with server-only code, client imports, shared utility barrels, API routes, Node-only modules, Buffer, node-id3, or browser bundle safety.
+description: Use when working with server-only code, client imports, shared utility barrels, API routes, Web Workers, browser file APIs, Node-only modules, Buffer, node-id3, or browser bundle safety.
 ---
 
 # Skill: Client/server boundary
 
-Use this skill when moving code into shared utilities, adding imports, working with API routes, or using Node-only modules.
+Use this skill when moving code into shared utilities, adding imports, working with API routes, Web Workers, browser file APIs, or Node-only modules.
 
 ## Goal
 
@@ -56,6 +56,16 @@ Bad:
 import { writeTrackMetadata } from '@/app/shared/utils'
 ```
 
+## Browser Worker code
+
+Selected MP3 files are processed locally. Client Components must not upload selected audio, embedded covers, or generated archives to API routes.
+
+Keep a screen-owned worker in `app/screens/<screen>/workers/`. Use a separate `*.worker.ts` entry point and a `*.worker-client.ts` main-thread bridge. The bridge may create and terminate a Worker, correlate `jobId` messages, expose progress, and dispose resources; it must not contain audio parsing or writing logic.
+
+Worker code may use browser APIs such as `File`, `Blob`, `ArrayBuffer`, `Worker`, and browser image APIs. It must not import Node-only code, secrets, API routes, or server-only utilities. Do not export worker entry points from `app/shared/utils/index.ts`.
+
+Transfer binary data between the worker and the UI where possible. The UI must revoke `blob:` preview URLs and dispose the worker when the owning screen unmounts.
+
 ## Before moving code to shared utilities
 
 Ask:
@@ -71,13 +81,13 @@ If the answer is uncertain, keep the code close to the API route or import it di
 
 API routes may call server-only utilities.
 
-Client-side code must call API endpoints through functions in:
+For features that require a server endpoint, client-side code must call API endpoints through functions in:
 
 ```txt
 app/shared/api/requests/
 ```
 
-Client-side code must not directly import server-only metadata, cover, or file-processing utilities.
+Client-side code must not directly import server-only metadata, cover, or file-processing utilities. Local audio processing is the exception to the endpoint rule: it uses the screen worker client directly, not a request wrapper.
 
 ## Before finishing
 
@@ -87,3 +97,5 @@ Check:
 - Server-only utilities are not exported from `app/shared/utils/index.ts`.
 - Client Components do not import Node-only code.
 - Shared barrels expose only browser-safe or universal code.
+- Selected MP3 files do not pass through API routes.
+- Worker code has a separate entry point and is disposed by its owner.
