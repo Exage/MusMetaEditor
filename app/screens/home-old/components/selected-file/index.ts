@@ -1,1 +1,1 @@
-export { SelectedFile } from './selected-file'
+export { SelectedFile } from './selected-file.component'

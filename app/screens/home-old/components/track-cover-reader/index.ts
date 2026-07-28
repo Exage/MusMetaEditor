@@ -1,1 +1,1 @@
-export { TrackCoverReader } from './track-cover-reader'
+export { TrackCoverReader } from './track-cover-reader.component'

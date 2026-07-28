@@ -1,4 +1,4 @@
-import { Button } from '@/app/shared/components/button'
+import { ButtonSecondary } from '@/app/shared/components/button-secondary'
 
 interface SelectedFileProps {
   file: File
@@ -29,9 +29,9 @@ export function SelectedFile({
         <div className="flex items-center gap-3 shrink-0">
           {action}
           {onClear && (
-            <Button variant="danger" disabled={!canRemove} onClick={onClear}>
+            <ButtonSecondary variant="danger" disabled={!canRemove} onClick={onClear}>
               Remove
-            </Button>
+            </ButtonSecondary>
           )}
         </div>
       </div>

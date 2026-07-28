@@ -1,5 +1,5 @@
 import { SvgIconId } from './svg-icon-id'
-import { SvgSpriteSymbol } from './svg-sprite-symbol'
+import { SvgSpriteSymbol } from './svg-sprite-symbol.component'
 
 export function SvgSprites() {
   return (

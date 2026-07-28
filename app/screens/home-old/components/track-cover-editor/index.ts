@@ -1,1 +1,1 @@
-export { TrackCoverEditor } from './track-cover-editor'
+export { TrackCoverEditor } from './track-cover-editor.component'

@@ -1,1 +1,1 @@
-export { TrackMetadataForm } from './track-metadata-form'
+export { TrackMetadataForm } from './track-metadata-form.component'

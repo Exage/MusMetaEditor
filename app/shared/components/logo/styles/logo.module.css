@@ -1,7 +1,21 @@
 @reference '../../../../globals.css';
 
 .AppLogo {
-  @apply inline uppercase text-5xl font-black select-none pointer-events-none leading-none tracking-tight text-violet-50;
+  @apply inline-flex items-center gap-3 relative text-5xl select-none pointer-events-none;
+}
+
+.AppLogo::before {
+  content: '';
+  @apply inline-block w-18 h-18 bg-[url('/mme-logo-icon.svg')] bg-contain bg-no-repeat bg-center;
+}
+
+.AppLogo::after {
+  content: '';
+  @apply inline-block w-48 h-18 bg-[url('/mme-logo-text.svg')] bg-contain bg-no-repeat bg-center;
+}
+
+.AppLogoText {
+  @apply hidden uppercase text-5xl font-black select-none pointer-events-none leading-none tracking-tight text-violet-50;
   text-shadow:
     1px 1px 0 var(--color-violet-300),
     2px 2px 0 var(--color-violet-400),

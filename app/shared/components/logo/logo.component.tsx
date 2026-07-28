@@ -6,6 +6,12 @@ type AppLogoProps = {
   className?: string
 }
 
+const logoText = 'Music Meta Editor'
+
 export function AppLogo({ className }: AppLogoProps) {
-  return <h3 className={mergeClassNames(styles.AppLogo, className)}>MME</h3>
+  return (
+    <div className={mergeClassNames(styles.AppLogo, className)}>
+      <span className={mergeClassNames(styles.AppLogoText)}>{logoText}</span>
+    </div>
+  )
 }

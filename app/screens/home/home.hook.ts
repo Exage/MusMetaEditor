@@ -7,8 +7,10 @@ import {
   MAX_AUDIO_TOTAL_SIZE,
   SUPPORTED_AUDIO_FORMATS,
 } from '@/app/shared/constants'
-import type { TrackReadItem } from './home.types'
+import type { TrackMetadata } from '@/app/shared/interface'
+import type { TrackDownloadState, TrackReadItem, TrackSaveState } from './home.types'
 import { AudioProcessingWorkerClient } from './workers/audio-processing.worker-client'
+import type { AudioProcessingCoverOperation } from './workers/audio-processing.types'
 
 let trackIdCounter = 0
 
@@ -18,10 +20,23 @@ const logQueue = (event: string, details: Record<string, unknown> = {}) => {
   console.info('[Home audio queue]', event, details)
 }
 
+const downloadFile = (file: Blob, fileName: string) => {
+  const downloadUrl = URL.createObjectURL(file)
+  const link = document.createElement('a')
+
+  link.href = downloadUrl
+  link.download = fileName
+  document.body.append(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000)
+}
+
 export function useHomeScreenHook() {
   const [tracks, setTracks] = useState<TrackReadItem[]>([])
-
-  console.log(tracks)
+  const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null)
+  const [saveState, setSaveState] = useState<TrackSaveState>(null)
+  const [downloadState, setDownloadState] = useState<TrackDownloadState>(null)
 
   const workerClientRef = useRef<AudioProcessingWorkerClient | null>(null)
   const filesByTrackIdRef = useRef(new Map<string, File>())
@@ -99,6 +114,7 @@ export function useHomeScreenHook() {
                     fileName: result.fileName,
                     fileSize: result.fileSize,
                     status: 'success' as const,
+                    editStatus: 'unchanged' as const,
                     mimeType: result.mimeType,
                     metadata: result.metadata,
                     coverPreviewUrl: previewUrl,
@@ -222,6 +238,184 @@ export function useHomeScreenHook() {
     }
   }
 
+  const handleSelectTrack = (trackId: string) => {
+    setSelectedTrackId(trackId)
+  }
+
+  const handleSaveTrack = async (
+    trackId: string,
+    fileName: string,
+    metadata: TrackMetadata,
+    coverOperation: AudioProcessingCoverOperation
+  ): Promise<TrackMetadata | null> => {
+    const client = workerClientRef.current
+    const sourceFile = filesByTrackIdRef.current.get(trackId)
+
+    if (!client || !sourceFile) {
+      setSaveState({
+        trackId,
+        status: 'error',
+        message: 'The source MP3 is no longer available',
+      })
+
+      return null
+    }
+
+    if (isQueueRunningRef.current || downloadState?.status === 'downloading') {
+      setSaveState({
+        trackId,
+        status: 'error',
+        message: 'Wait until audio processing finishes',
+      })
+
+      return null
+    }
+
+    setDownloadState(null)
+    setSaveState({ trackId, status: 'saving' })
+
+    try {
+      const result = await client.write(sourceFile, metadata, coverOperation)
+      const outputFile = new File([result.outputBuffer], fileName, {
+        type: sourceFile.type || 'audio/mpeg',
+        lastModified: Date.now(),
+      })
+
+      filesByTrackIdRef.current.set(trackId, outputFile)
+      let updatedCoverPreviewUrl: string | null = null
+
+      if (coverOperation.mode !== 'keep') {
+        const previousCoverPreviewUrl = coverPreviewUrlsRef.current.get(trackId)
+
+        if (previousCoverPreviewUrl) {
+          URL.revokeObjectURL(previousCoverPreviewUrl)
+        }
+
+        if (result.cover) {
+          updatedCoverPreviewUrl = URL.createObjectURL(
+            new Blob([result.cover.data], { type: result.cover.mimeType })
+          )
+          coverPreviewUrlsRef.current.set(trackId, updatedCoverPreviewUrl)
+        } else {
+          coverPreviewUrlsRef.current.delete(trackId)
+        }
+      }
+
+      setTracks((currentTracks) =>
+        currentTracks.map((track) =>
+          track.id === trackId && track.status === 'success'
+            ? {
+                ...track,
+                fileName: outputFile.name,
+                fileSize: outputFile.size,
+                mimeType: outputFile.type,
+                metadata: result.metadata,
+                editStatus: 'modified',
+                coverPreviewUrl:
+                  coverOperation.mode === 'keep' ? track.coverPreviewUrl : updatedCoverPreviewUrl,
+              }
+            : track
+        )
+      )
+
+      setSaveState(null)
+
+      return result.metadata
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to save MP3 metadata'
+
+      setSaveState({ trackId, status: 'error', message })
+
+      return null
+    }
+  }
+
+  const handleDownloadModifiedTracks = async () => {
+    const client = workerClientRef.current
+
+    if (!client) {
+      setDownloadState({ status: 'error', message: 'Audio processing worker is not ready' })
+
+      return
+    }
+
+    const modifiedFiles: File[] = []
+
+    for (const track of tracks) {
+      if (track.status !== 'success' || track.editStatus !== 'modified') {
+        continue
+      }
+
+      const file = filesByTrackIdRef.current.get(track.id)
+
+      if (!file) {
+        setDownloadState({
+          status: 'error',
+          message: 'A modified MP3 is no longer available',
+        })
+
+        return
+      }
+
+      modifiedFiles.push(file)
+    }
+
+    if (
+      isQueueRunningRef.current ||
+      saveState?.status === 'saving' ||
+      downloadState?.status === 'downloading'
+    ) {
+      setDownloadState({
+        status: 'error',
+        message: 'Wait until audio processing finishes',
+      })
+
+      return
+    }
+
+    if (modifiedFiles.length === 0) {
+      setDownloadState({
+        status: 'error',
+        message: 'Save at least one modified track before downloading',
+      })
+
+      return
+    }
+
+    setDownloadState({ status: 'downloading' })
+
+    try {
+      const result = await client.archive(modifiedFiles)
+      downloadFile(
+        new Blob([result.outputBuffer], { type: 'application/zip' }),
+        'modified-tracks.zip'
+      )
+      setDownloadState(null)
+    } catch (error) {
+      setDownloadState({
+        status: 'error',
+        message: error instanceof Error ? error.message : 'Failed to download modified tracks',
+      })
+    }
+  }
+
+  const handleDownloadTrack = (trackId: string) => {
+    const file = filesByTrackIdRef.current.get(trackId)
+
+    if (!file) {
+      setSaveState({
+        trackId,
+        status: 'error',
+        message: 'The selected MP3 is no longer available',
+      })
+
+      return
+    }
+
+    setSaveState(null)
+    downloadFile(file, file.name)
+  }
+
   useEffect(() => {
     const client = new AudioProcessingWorkerClient()
     const currentCoverUrls = coverPreviewUrlsRef.current
@@ -244,8 +438,34 @@ export function useHomeScreenHook() {
     }
   }, [])
 
+  const isSaving = saveState?.status === 'saving'
+  const isDownloading = downloadState?.status === 'downloading'
+  const hasPendingReads = tracks.some(
+    (track) => track.status === 'queued' || track.status === 'reading'
+  )
+  const modifiedTrackCount = tracks.filter(
+    (track) => track.status === 'success' && track.editStatus === 'modified'
+  ).length
+  const saveError =
+    saveState?.status === 'error' && saveState.trackId === selectedTrackId
+      ? saveState.message
+      : null
+  const downloadError = downloadState?.status === 'error' ? downloadState.message : null
+
   return {
     tracks,
+    selectedTrackId,
+    isSaving,
+    isSaveBlocked: isSaving || isDownloading || hasPendingReads,
+    saveError,
+    modifiedTrackCount,
+    isDownloading,
+    isDownloadBlocked: isSaving || isDownloading || hasPendingReads || modifiedTrackCount === 0,
+    downloadError,
     handleAddTracks,
+    handleDownloadModifiedTracks,
+    handleDownloadTrack,
+    handleSaveTrack,
+    handleSelectTrack,
   }
 }

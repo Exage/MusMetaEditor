@@ -5,11 +5,16 @@ import { SvgIcon, SvgIconId } from '../svg-sprites'
 
 type TrackSuccessCardProps = {
   track: TrackReadItem & { status: 'success' }
+  onSelect: (trackId: string) => void
 }
 
-export function TrackSuccessCard({ track }: TrackSuccessCardProps) {
+export function TrackSuccessCard({ track, onSelect }: TrackSuccessCardProps) {
   return (
-    <div className="flex flex-col gap-4 rounded-3xl bg-[#1b1a1c] p-4">
+    <button
+      type="button"
+      className="flex flex-col gap-4 rounded-3xl bg-[#1b1a1c] p-4 text-left cursor-pointer outline outline-violet-300/0 hover:outline-violet-300 hover:bg-[#1c181f] transition duration-300"
+      onClick={() => onSelect(track.id)}
+    >
       <div className="flex items-start gap-4">
         {track.coverPreviewUrl && (
           <div className="size-[140px] shrink-0 overflow-hidden rounded-2xl">
@@ -24,8 +29,17 @@ export function TrackSuccessCard({ track }: TrackSuccessCardProps) {
           </div>
         )}
 
-        <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="truncate text-lg font-semibold">{track.metadata.title || '—'}</h2>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <h2 className="min-w-0 truncate text-lg font-semibold">
+              {track.metadata.title || '—'}
+            </h2>
+            {track.editStatus === 'modified' && (
+              <span className="shrink-0 rounded-full bg-indigo-400/15 px-2 py-0.5 text-xs font-medium text-indigo-300">
+                Modified
+              </span>
+            )}
+          </div>
           <p className="truncate text-sm text-gray-400">{track.metadata.artist || '—'}</p>
 
           {(track.metadata.album || track.metadata.year) && (
@@ -49,6 +63,6 @@ export function TrackSuccessCard({ track }: TrackSuccessCardProps) {
           </span>
         )}
       </div>
-    </div>
+    </button>
   )
 }

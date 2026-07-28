@@ -1,1 +1,1 @@
-export { TrackReadCard } from './track-read-card'
+export { TrackReadCard } from './track-read-card.component'

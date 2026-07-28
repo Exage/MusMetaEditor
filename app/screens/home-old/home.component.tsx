@@ -1,6 +1,6 @@
 'use client'
 
-import { Button } from '@/app/shared/components/button'
+import { ButtonSecondary } from '@/app/shared/components/button-secondary'
 import { Container } from '@/app/shared/components/container'
 import { TrackCard } from './components/track-card'
 import { TrackCoverEditor } from './components/track-cover-editor'
@@ -121,27 +121,27 @@ export function HomeScreenOld() {
               </div>
 
               <div className="flex flex-wrap gap-3">
-                <Button
+                <ButtonSecondary
                   variant="info"
                   disabled={!workerPocAudioFile || workerPocIsRunning}
                   onClick={handleWorkerPocRun}
                 >
                   {workerPocIsRunning ? 'Running worker POC...' : 'Run worker POC'}
-                </Button>
-                <Button
+                </ButtonSecondary>
+                <ButtonSecondary
                   variant="warning"
                   disabled={!workerPocIsRunning}
                   onClick={handleWorkerPocCancel}
                 >
                   Cancel worker
-                </Button>
-                <Button
+                </ButtonSecondary>
+                <ButtonSecondary
                   variant="secondary"
                   disabled={!workerPocDownloadLabel}
                   onClick={handleWorkerPocDownload}
                 >
                   Download output sample
-                </Button>
+                </ButtonSecondary>
               </div>
 
               {workerPocProgressLabel && (
@@ -326,9 +326,9 @@ export function HomeScreenOld() {
                         {processingProgress.phase === 'read' ? 'Reading' : 'Saving'}{' '}
                         {processingProgress.current} of {processingProgress.total}
                       </p>
-                      <Button variant="warning" onClick={handleCancelProcessing}>
+                      <ButtonSecondary variant="warning" onClick={handleCancelProcessing}>
                         Cancel
-                      </Button>
+                      </ButtonSecondary>
                     </div>
                   </div>
                 )}
@@ -359,7 +359,7 @@ export function HomeScreenOld() {
                   />
 
                   <div className="flex gap-4 justify-end">
-                    <Button
+                    <ButtonSecondary
                       variant="primary"
                       disabled={!canSave || isSaving || processingProgress !== null}
                       onClick={handleTracksSave}
@@ -369,7 +369,7 @@ export function HomeScreenOld() {
                         : isSaving
                           ? 'Saving...'
                           : 'Save'}
-                    </Button>
+                    </ButtonSecondary>
                   </div>
                 </div>
               </div>

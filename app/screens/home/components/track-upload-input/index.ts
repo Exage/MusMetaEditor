@@ -1,1 +1,1 @@
-export { TrackUploadInput } from './track-upload-input'
+export { TrackUploadInput } from './track-upload-input.component'

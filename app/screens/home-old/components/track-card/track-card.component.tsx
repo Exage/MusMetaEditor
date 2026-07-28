@@ -1,5 +1,5 @@
 import type { TrackMetadataFormValues, TTrackCoverMode } from '@/app/shared/interface'
-import { Button } from '@/app/shared/components/button'
+import { ButtonSecondary } from '@/app/shared/components/button-secondary'
 import { SelectedFile } from '../selected-file'
 import { TrackCoverReader } from '../track-cover-reader'
 import { TrackMetadataForm } from '../track-metadata-form'
@@ -55,9 +55,9 @@ export function TrackCard({
         canRemove={!isReading}
         action={
           isChanged && (
-            <Button variant="warning" onClick={() => onMetadataCancel(track.id)}>
+            <ButtonSecondary variant="warning" onClick={() => onMetadataCancel(track.id)}>
               Revert Changes
-            </Button>
+            </ButtonSecondary>
           )
         }
         onClear={() => onClear(track.id)}
@@ -67,9 +67,13 @@ export function TrackCard({
 
       <div className="flex flex-col gap-3">
         <div className="flex items-center gap-3">
-          <Button variant="accent" disabled={!canEdit} onClick={() => onEditToggle(track.id)}>
+          <ButtonSecondary
+            variant="accent"
+            disabled={!canEdit}
+            onClick={() => onEditToggle(track.id)}
+          >
             {track.isMetadataOpen ? 'Close Metadata' : 'Edit Metadata'}
-          </Button>
+          </ButtonSecondary>
 
           {trackCount > 1 && (
             <div className="flex items-center gap-2 text-sm text-gray-400">

@@ -1,1 +1,1 @@
-export { UploadTrack } from './upload-track'
+export { UploadTrack } from './upload-track.component'

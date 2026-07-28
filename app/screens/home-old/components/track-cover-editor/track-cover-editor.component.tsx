@@ -1,6 +1,6 @@
 import Image from 'next/image'
 import type { TrackCover } from '@/app/shared/interface'
-import { Button } from '@/app/shared/components/button'
+import { ButtonSecondary } from '@/app/shared/components/button-secondary'
 
 interface TrackCoverEditorProps {
   cover?: TrackCover
@@ -28,12 +28,12 @@ export function TrackCoverEditor({ cover, disabled, onAddClick, onRemove }: Trac
         )}
       </div>
       <div className="flex gap-2">
-        <Button variant="accent" disabled={disabled} onClick={onAddClick}>
+        <ButtonSecondary variant="accent" disabled={disabled} onClick={onAddClick}>
           Add
-        </Button>
-        <Button variant="danger" disabled={disabled || !cover} onClick={onRemove}>
+        </ButtonSecondary>
+        <ButtonSecondary variant="danger" disabled={disabled || !cover} onClick={onRemove}>
           Remove
-        </Button>
+        </ButtonSecondary>
       </div>
     </div>
   )

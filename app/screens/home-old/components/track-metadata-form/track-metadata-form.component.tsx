@@ -1,5 +1,5 @@
 import type { TrackMetadataFormValues } from '@/app/shared/interface'
-import { TrackMetadataField } from './track-metadata-field'
+import { TrackMetadataField } from './track-metadata-field.component'
 import {
   TRACK_METADATA_FORM_FIELDS,
   type TrackMetadataTextField,
