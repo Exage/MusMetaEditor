@@ -9,31 +9,23 @@ Use this skill when creating or changing Next.js API route handlers or client AP
 
 ## Goal
 
-Keep API routes explicit, readable, and aligned with the project structure.
+Keep future API routes explicit, readable, and aligned with the project structure.
 
-Selected MP3 files, embedded covers, and generated archives are processed locally in a browser Worker. Do not create or retain an API route that proxies those binary files through a Vercel Function.
+There are currently no executable API routes and no `app/shared/api/` layer. Create them only
+for an approved server feature. Selected MP3 files, embedded covers, file names, tag values, and
+generated archives remain local to the browser; never proxy them through a Route Handler or
+Vercel Function.
 
 ## Location
 
 API route handlers live in:
 
 ```txt
-app/(api)/api/<feature>/<action>/route.ts
+app/(api)/api/<segments>/route.ts
 ```
 
-The `(api)` route group does not affect the URL path.
-
-Example:
-
-```txt
-app/(api)/api/metadata/read/route.ts
-```
-
-maps to:
-
-```txt
-POST /api/metadata/read
-```
+The `(api)` route group does not affect the URL path. Choose segments from the endpoint URL;
+do not require an artificial feature/action pair.
 
 ## Route handler responsibilities
 
@@ -41,15 +33,15 @@ A route handler should:
 
 - accept the request,
 - parse request data,
-- validate files and fields,
+- validate authentication, parameters, and request data,
 - call focused server-side utilities,
 - return a clear response.
 
-A route handler should not become a large place for all metadata, cover, or file-processing logic.
+A route handler should not become a large place for unrelated business logic.
 
 ## Types
 
-Shared API response body types belong in:
+If request or response contracts are shared with a browser caller, put them in:
 
 ```txt
 app/shared/api/types/
@@ -59,11 +51,11 @@ Rules:
 
 - Shared response body types must not depend on `NextResponse`.
 - Route handlers may use `NextResponse<...>` locally.
-- Do not change public response shapes unless the task explicitly requires it.
+- Do not change an existing public response shape unless the task explicitly requires it.
 
 ## Client API functions
 
-Client-side endpoint calls belong in:
+If an endpoint has a browser caller, put its request function in:
 
 ```txt
 app/shared/api/requests/
@@ -74,38 +66,29 @@ Rules:
 - Keep endpoint functions explicit.
 - Do not create a generic overloaded API client for one or two endpoints.
 - UI code should call request functions, not `fetch` directly, when the endpoint already has a request wrapper.
+- A screen hook imports the request function; components receive its state and callbacks. Never
+  import a Route Handler or server-only dependency into frontend code.
+
+The intended connection is:
+
+```txt
+screen hook -> app/shared/api/requests/<endpoint>.ts -> fetch('/api/<segments>')
+            -> app/(api)/api/<segments>/route.ts
+```
 
 ## Error handling
 
-Return clear API errors for:
-
-- missing files,
-- unsupported audio formats,
-- unsupported cover formats,
-- files exceeding size limits,
-- invalid metadata JSON,
-- metadata read/write failures.
+Validate endpoint-specific input explicitly and return a clear status and response body for
+invalid requests. Handle expected server failures without exposing internal implementation
+details.
 
 Do not leak internal stack traces to the client.
 
-## Local audio constraints
+## Local audio boundary
 
-These are client-side selection and memory limits, not API request-body allowances. Do not send these files through a route handler.
-
-Current limits:
-
-- audio file: 20 MB
-- cover file: 5 MB
-- batch audio files: 20 files
-- total selected batch: 200 MB
-
-Current supported formats:
-
-- audio: MP3 only
-- audio MIME types: `audio/mpeg`, `audio/mp3`
-- cover: JPEG, PNG, WebP
-
-Do not add new audio formats unless explicitly requested.
+Local audio-processing limits and format contracts belong to the `audio-metadata` skill, not to
+an HTTP request contract. Do not create API validation or request wrappers for the browser-only
+MP3 workflow.
 
 ## Before finishing
 

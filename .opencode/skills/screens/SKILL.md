@@ -16,8 +16,11 @@ Keep browser routes thin and keep screen UI organized without overbuilding folde
 Browser route files live in:
 
 ```txt
+app/(web)/page.tsx
 app/(web)/<route>/page.tsx
 ```
+
+The first path is the root route; the second is for non-root routes.
 
 Rules:
 
@@ -41,6 +44,9 @@ app/screens/<screen-name>/
   <screen-name>.component.tsx
   <screen-name>.hook.ts
 ```
+
+Start with `index.ts` and `<screen-name>.component.tsx`. Add the hook only when the screen has
+state, callbacks, or side effects.
 
 ## Component file
 
@@ -68,8 +74,10 @@ Use `<screen-name>.hook.ts` for:
 - state,
 - callbacks,
 - side effects,
-- derived UI state,
-- calling client API request functions.
+- screen-level derived UI state,
+- calling client API request functions when an endpoint exists.
+
+Small calculations needed only for the current render may remain in the component.
 
 Hooks without JSX must use `.ts`, not `.tsx`.
 
@@ -92,6 +100,17 @@ app/screens/<screen-name>/components/
 only when the screen has UI parts that are large enough to deserve separate files.
 
 Do not extract a component when it only hides two obvious lines of JSX.
+
+Existing non-trivial local components use:
+
+```txt
+components/<component-name>/
+  index.ts
+  <component-name>.component.tsx
+  <component-name>.hook.ts       # only when needed
+```
+
+Do not create a directory and barrel for a component too small to justify extraction.
 
 ## Conditional rendering
 
@@ -121,7 +140,11 @@ app/screens/<screen-name>/workers/
   <feature>.types.ts
 ```
 
-Keep the Worker entry point separate from the main thread. The `*.worker-client.ts` file owns worker creation, message correlation, progress, cancellation, recreation after failure, and disposal. Keep worker lifecycle, queues, and operation state in the screen hook; components receive state and callbacks only.
+Keep the Worker entry point separate from the main thread. The `*.worker-client.ts` file owns
+low-level Worker creation, one pending job, message correlation, cancellation, recreation after
+failure, and disposal. The screen hook owns the worker-client instance, queue, operation state,
+and mutual exclusion between jobs; components receive state and callbacks only. The current
+audio-processing client is single-flight.
 
 Do not place Workers in `lib/`: that folder is for pure screen-local helpers.
 
@@ -129,7 +152,9 @@ Do not place Workers in `lib/`: that folder is for pure screen-local helpers.
 
 Keep small local types and constants inside the component or hook when that is clearer.
 
-Create separate `types.ts` or `constants.ts` only when the screen grows enough that inline declarations reduce readability.
+Create separate domain-named files such as `<feature>.types.ts`, `<feature>.constants.ts`, or
+`metadata-limits.ts` only when the screen grows enough that inline declarations reduce
+readability.
 
 ## Before finishing
 

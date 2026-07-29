@@ -27,7 +27,9 @@ Extract a function when at least one condition is true:
 - The same logic is used in more than one place.
 - The parent function becomes difficult to scan.
 - The logic has a clear independent responsibility.
-- The extracted function can be named naturally without vague words like `handle`, `process`, `manage`, or `do`.
+- The extracted function can be named naturally without vague words like `process`, `manage`, or
+  `do`. `handle...` is appropriate for UI and event callbacks, but domain functions should use a
+  specific name.
 - The extraction separates UI logic, API logic, validation logic, parsing logic, metadata logic, cover-processing logic, or file-processing logic.
 
 Do not extract a function when:
@@ -66,7 +68,7 @@ Create a screen-local `workers/` folder only when the work is genuinely CPU-heav
 Good comment:
 
 ```ts
-// Telegram may ignore APIC frames when the MIME type is missing.
+// MP3 files are already compressed, so recompressing them only adds CPU cost.
 ```
 
 Bad comment:
@@ -89,14 +91,9 @@ When refactoring existing code:
 - Preserve existing behavior unless the task explicitly asks to change it.
 - Prefer small, focused changes over large rewrites.
 - Do not rename files or move code without a clear reason.
-- Do not change public API response shapes unless required.
+- Do not change an existing public API response shape unless required.
 - Do not add support for new audio formats unless explicitly requested.
 - Keep MP3 as the only supported audio format unless the task says otherwise.
-
-## JSX style
-
-- Prefer `condition && <Component />` over `condition ? <Component /> : null` when there is no fallback UI.
-- Keep ternaries when both branches render meaningful UI.
 
 ## Before finishing
 
