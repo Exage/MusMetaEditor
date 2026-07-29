@@ -25,11 +25,10 @@ type TrackMetadataFormProps = {
     metadata: TrackMetadata,
     coverOperation: AudioProcessingCoverOperation
   ) => Promise<TrackMetadata | null>
-  onDownloadTrack: (trackId: string) => void
 }
 
 export function TrackMetadataForm(props: TrackMetadataFormProps) {
-  const { track, isSaving, isSaveBlocked, saveError, onSave, onDownloadTrack } = props
+  const { track, isSaving, isSaveBlocked, saveError, onSave } = props
   const {
     fileName,
     metadataValues,
@@ -174,12 +173,6 @@ export function TrackMetadataForm(props: TrackMetadataFormProps) {
 
       <Button type="submit" disabled={isSaveBlocked || isSaving || !isDirty} isLoading={isSaving}>
         Save
-      </Button>
-      <Button
-        disabled={isSaveBlocked || isSaving || isDirty}
-        onClick={() => onDownloadTrack(track.id)}
-      >
-        Download
       </Button>
     </form>
   )

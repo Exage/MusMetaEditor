@@ -195,52 +195,63 @@ export function useTrackMetadataFormHook({ track, onSave }: UseTrackMetadataForm
     setCoverMode(hasSavedCover ? 'remove' : 'keep')
   }
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-
-    try {
-      if (!track) {
-        throw new Error('Select a processed track before saving')
-      }
-
-      const coverOperation: AudioProcessingCoverOperation =
-        coverMode === 'replace' && replacementCover
-          ? { mode: 'replace', coverFile: replacementCover.file }
-          : { mode: coverMode === 'remove' ? 'remove' : 'keep' }
-      const normalizedFileName = parseFileName(fileName, track.fileName)
-      const verifiedMetadata = await onSave(
-        track.id,
-        normalizedFileName,
-        parseMetadata(metadataValues),
-        coverOperation
-      )
-
-      if (verifiedMetadata) {
-        const verifiedValues = createMetadataValues(verifiedMetadata)
-        const verifiedFileName = createFileNameValue(normalizedFileName)
-
-        setFileName(verifiedFileName)
-        setSavedFileName(verifiedFileName)
-        setMetadataValues(verifiedValues)
-        setSavedMetadataValues(verifiedValues)
-
-        if (coverOperation.mode !== 'keep') {
-          setHasSavedCover(coverOperation.mode === 'replace')
-        }
-
-        setCoverMode('keep')
-      }
-    } catch (error) {
-      setValidationError(error instanceof Error ? error.message : 'Metadata is invalid')
-    }
-  }
-
   const isDirty =
     fileName !== savedFileName ||
     (Object.keys(TRACK_METADATA_FIELDS) as TrackMetadataField[]).some(
       (field) => metadataValues[field] !== savedMetadataValues[field]
     ) ||
     coverMode !== 'keep'
+
+  const saveTrack = async (): Promise<boolean> => {
+    if (!track) {
+      throw new Error('Select a processed track before saving')
+    }
+
+    const coverOperation: AudioProcessingCoverOperation =
+      coverMode === 'replace' && replacementCover
+        ? { mode: 'replace', coverFile: replacementCover.file }
+        : { mode: coverMode === 'remove' ? 'remove' : 'keep' }
+    const normalizedFileName = parseFileName(fileName, track.fileName)
+    const verifiedMetadata = await onSave(
+      track.id,
+      normalizedFileName,
+      parseMetadata(metadataValues),
+      coverOperation
+    )
+
+    if (!verifiedMetadata) {
+      return false
+    }
+
+    const verifiedValues = createMetadataValues(verifiedMetadata)
+    const verifiedFileName = createFileNameValue(normalizedFileName)
+
+    setFileName(verifiedFileName)
+    setSavedFileName(verifiedFileName)
+    setMetadataValues(verifiedValues)
+    setSavedMetadataValues(verifiedValues)
+
+    if (coverOperation.mode !== 'keep') {
+      setHasSavedCover(coverOperation.mode === 'replace')
+    }
+
+    setReplacementCover(null)
+    setCoverMode('keep')
+
+    return true
+  }
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setValidationError(null)
+
+    try {
+      await saveTrack()
+    } catch (error) {
+      setValidationError(error instanceof Error ? error.message : 'Metadata is invalid')
+    }
+  }
+
   const coverPreviewUrl =
     coverMode === 'remove' ? null : (replacementCover?.previewUrl ?? track?.coverPreviewUrl ?? null)
 

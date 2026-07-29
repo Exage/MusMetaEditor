@@ -330,7 +330,7 @@ export function useHomeScreenHook() {
     }
   }
 
-  const handleDownloadModifiedTracks = async () => {
+  const handleDownloadAllTracks = async () => {
     const client = workerClientRef.current
 
     if (!client) {
@@ -339,10 +339,11 @@ export function useHomeScreenHook() {
       return
     }
 
-    const modifiedFiles: File[] = []
+    const files: File[] = []
+    const downloadedTrackIds = new Set<string>()
 
     for (const track of tracks) {
-      if (track.status !== 'success' || track.editStatus !== 'modified') {
+      if (track.status !== 'success') {
         continue
       }
 
@@ -351,13 +352,14 @@ export function useHomeScreenHook() {
       if (!file) {
         setDownloadState({
           status: 'error',
-          message: 'A modified MP3 is no longer available',
+          message: 'A processed MP3 is no longer available',
         })
 
         return
       }
 
-      modifiedFiles.push(file)
+      files.push(file)
+      downloadedTrackIds.add(track.id)
     }
 
     if (
@@ -373,10 +375,10 @@ export function useHomeScreenHook() {
       return
     }
 
-    if (modifiedFiles.length === 0) {
+    if (files.length === 0) {
       setDownloadState({
         status: 'error',
-        message: 'Save at least one modified track before downloading',
+        message: 'There are no tracks to download',
       })
 
       return
@@ -385,26 +387,39 @@ export function useHomeScreenHook() {
     setDownloadState({ status: 'downloading' })
 
     try {
-      const result = await client.archive(modifiedFiles)
-      downloadFile(
-        new Blob([result.outputBuffer], { type: 'application/zip' }),
-        'modified-tracks.zip'
+      const result = await client.archive(files)
+      downloadFile(new Blob([result.outputBuffer], { type: 'application/zip' }), 'tracks.zip')
+      setTracks((currentTracks) =>
+        currentTracks.map((track) =>
+          track.status === 'success' && downloadedTrackIds.has(track.id)
+            ? { ...track, editStatus: 'unchanged' }
+            : track
+        )
       )
       setDownloadState(null)
     } catch (error) {
       setDownloadState({
         status: 'error',
-        message: error instanceof Error ? error.message : 'Failed to download modified tracks',
+        message: error instanceof Error ? error.message : 'Failed to download tracks',
       })
     }
   }
 
   const handleDownloadTrack = (trackId: string) => {
+    const track = tracks.find((item) => item.id === trackId)
     const file = filesByTrackIdRef.current.get(trackId)
 
+    if (!track || track.status !== 'success' || track.editStatus !== 'modified') {
+      setDownloadState({
+        status: 'error',
+        message: 'Save changes before downloading the track',
+      })
+
+      return
+    }
+
     if (!file) {
-      setSaveState({
-        trackId,
+      setDownloadState({
         status: 'error',
         message: 'The selected MP3 is no longer available',
       })
@@ -412,8 +427,15 @@ export function useHomeScreenHook() {
       return
     }
 
-    setSaveState(null)
+    setDownloadState(null)
     downloadFile(file, file.name)
+    setTracks((currentTracks) =>
+      currentTracks.map((item) =>
+        item.id === trackId && item.status === 'success'
+          ? { ...item, editStatus: 'unchanged' }
+          : item
+      )
+    )
   }
 
   useEffect(() => {
@@ -443,9 +465,7 @@ export function useHomeScreenHook() {
   const hasPendingReads = tracks.some(
     (track) => track.status === 'queued' || track.status === 'reading'
   )
-  const modifiedTrackCount = tracks.filter(
-    (track) => track.status === 'success' && track.editStatus === 'modified'
-  ).length
+  const hasSuccessfulTracks = tracks.some((track) => track.status === 'success')
   const saveError =
     saveState?.status === 'error' && saveState.trackId === selectedTrackId
       ? saveState.message
@@ -458,12 +478,12 @@ export function useHomeScreenHook() {
     isSaving,
     isSaveBlocked: isSaving || isDownloading || hasPendingReads,
     saveError,
-    modifiedTrackCount,
     isDownloading,
-    isDownloadBlocked: isSaving || isDownloading || hasPendingReads || modifiedTrackCount === 0,
+    isDownloadBlocked: isSaving || isDownloading || hasPendingReads,
+    isDownloadAllBlocked: isSaving || isDownloading || hasPendingReads || !hasSuccessfulTracks,
     downloadError,
     handleAddTracks,
-    handleDownloadModifiedTracks,
+    handleDownloadAllTracks,
     handleDownloadTrack,
     handleSaveTrack,
     handleSelectTrack,

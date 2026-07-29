@@ -15,12 +15,12 @@ export function HomeScreen() {
     isSaving,
     isSaveBlocked,
     saveError,
-    modifiedTrackCount,
     isDownloading,
     isDownloadBlocked,
+    isDownloadAllBlocked,
     downloadError,
     handleAddTracks,
-    handleDownloadModifiedTracks,
+    handleDownloadAllTracks,
     handleDownloadTrack,
     handleSaveTrack,
     handleSelectTrack,
@@ -59,13 +59,13 @@ export function HomeScreen() {
                     isSaving={isSaving}
                     isSaveBlocked={isSaveBlocked}
                     saveError={saveError}
-                    modifiedTrackCount={modifiedTrackCount}
                     isDownloading={isDownloading}
                     isDownloadBlocked={isDownloadBlocked}
+                    isDownloadAllBlocked={isDownloadAllBlocked}
                     downloadError={downloadError}
                     onSave={handleSaveTrack}
                     onDownloadTrack={handleDownloadTrack}
-                    onDownloadModifiedTracks={handleDownloadModifiedTracks}
+                    onDownloadAllTracks={handleDownloadAllTracks}
                   />
                 </div>
               </div>

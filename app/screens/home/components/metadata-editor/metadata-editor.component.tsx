@@ -15,9 +15,9 @@ type MetadataEditorProps = {
   isSaving: boolean
   isSaveBlocked: boolean
   saveError: string | null
-  modifiedTrackCount: number
   isDownloading: boolean
   isDownloadBlocked: boolean
+  isDownloadAllBlocked: boolean
   downloadError: string | null
   onSave: (
     trackId: string,
@@ -26,7 +26,7 @@ type MetadataEditorProps = {
     coverOperation: AudioProcessingCoverOperation
   ) => Promise<TrackMetadata | null>
   onDownloadTrack: (trackId: string) => void
-  onDownloadModifiedTracks: () => void
+  onDownloadAllTracks: () => void
 }
 
 export function MetadataEditor({
@@ -35,13 +35,13 @@ export function MetadataEditor({
   isSaving,
   isSaveBlocked,
   saveError,
-  modifiedTrackCount,
   isDownloading,
   isDownloadBlocked,
+  isDownloadAllBlocked,
   downloadError,
   onSave,
   onDownloadTrack,
-  onDownloadModifiedTracks,
+  onDownloadAllTracks,
 }: MetadataEditorProps) {
   const { currentTab, setCurrentTab } = useMetadataEditorHook()
   const selectedTrack = tracks.find(
@@ -76,7 +76,6 @@ export function MetadataEditor({
             isSaveBlocked={isSaveBlocked}
             saveError={saveError}
             onSave={onSave}
-            onDownloadTrack={onDownloadTrack}
           />
         )}
         {currentTab === 'album' && <AlbumMetadataForm tracks={tracks} />}
@@ -84,13 +83,23 @@ export function MetadataEditor({
 
       {tracks.some((track) => track.status === 'success') && (
         <div className="bg-[#1b1a1c] p-4 rounded-3xl">
-          <Button
-            disabled={isDownloadBlocked}
-            isLoading={isDownloading}
-            onClick={onDownloadModifiedTracks}
-          >
-            Download all modified tracks ({modifiedTrackCount})
-          </Button>
+          <div className="flex flex-col gap-3">
+            <Button
+              disabled={isDownloadBlocked || selectedTrack?.editStatus !== 'modified'}
+              onClick={() => selectedTrack && onDownloadTrack(selectedTrack.id)}
+            >
+              Download
+            </Button>
+            {tracks.length > 1 && (
+              <Button
+                disabled={isDownloadAllBlocked}
+                isLoading={isDownloading}
+                onClick={onDownloadAllTracks}
+              >
+                Download all
+              </Button>
+            )}
+          </div>
           {downloadError && (
             <p className="mt-3 text-sm text-rose-400" role="alert">
               {downloadError}

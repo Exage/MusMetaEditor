@@ -602,7 +602,7 @@ const createArchive = async (
   request: AudioProcessingArchiveRequest
 ): Promise<AudioProcessingArchiveResult> => {
   if (request.files.length === 0) {
-    throw new AudioProcessingError('There are no modified tracks to download')
+    throw new AudioProcessingError('There are no tracks to download')
   }
 
   const zip = new JSZip()

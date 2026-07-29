@@ -1,8 +1,7 @@
+import { formatFileSize, mergeClassNames, truncateMiddle } from '@/app/shared/utils'
+
 import type { TrackReadItem } from '../../home.types'
-import { TrackErrorCard } from './track-error-card.component'
-import { TrackQueuedCard } from './track-queued-card.component'
-import { TrackReadingCard } from './track-reading-card.component'
-import { TrackSuccessCard } from './track-success-card.component'
+import { SvgIcon, SvgIconId } from '../svg-sprites'
 
 type TrackReadCardProps = {
   track: TrackReadItem
@@ -10,17 +9,98 @@ type TrackReadCardProps = {
 }
 
 export function TrackReadCard({ track, onSelect }: TrackReadCardProps) {
-  if (track.status === 'queued') {
-    return <TrackQueuedCard track={track} />
-  }
+  const isSuccess = track.status === 'success'
+  // const isSuccess = false
+  const isError = track.status === 'error'
+  // const isError = true
 
-  if (track.status === 'reading') {
-    return <TrackReadingCard track={track} />
-  }
+  return (
+    <button
+      type="button"
+      className={mergeClassNames(
+        'flex flex-col gap-4 rounded-3xl p-4 text-left',
+        isSuccess &&
+          'cursor-pointer bg-[#1b1a1c] outline outline-violet-300/0 transition duration-300 hover:bg-[#1c181f] hover:outline-violet-300',
+        isError && 'bg-rose-500/5',
+        !isSuccess && !isError && 'pointer-events-none bg-[#1b1a1c] opacity-25 select-none'
+      )}
+      disabled={!isSuccess}
+      onClick={() => isSuccess && onSelect(track.id)}
+    >
+      <div className="flex items-start gap-4">
+        {isSuccess && track.coverPreviewUrl ? (
+          <div className="size-[140px] shrink-0 overflow-hidden rounded-2xl">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={track.coverPreviewUrl} alt="Cover" className="size-full object-cover" />
+          </div>
+        ) : (
+          <div
+            className={mergeClassNames(
+              'flex size-[140px] shrink-0 items-center justify-center overflow-hidden rounded-2xl',
+              isError ? 'bg-rose-700/20' : 'bg-indigo-800/10'
+            )}
+          >
+            <SvgIcon
+              className={mergeClassNames(
+                'size-[72px]',
+                isError ? 'text-rose-800' : 'text-indigo-400'
+              )}
+              id={isError ? SvgIconId.audioError : SvgIconId.audioLines}
+            />
+          </div>
+        )}
 
-  if (track.status === 'error') {
-    return <TrackErrorCard track={track} />
-  }
+        <div
+          className={mergeClassNames('flex min-w-0 flex-col gap-1 h-full', isSuccess && 'flex-1')}
+        >
+          {isSuccess ? (
+            <>
+              <div className="flex items-center gap-2">
+                <h2 className="min-w-0 truncate text-lg font-semibold">
+                  {track.metadata.title || '—'}
+                </h2>
+                {track.editStatus === 'modified' && (
+                  <span className="shrink-0 rounded-full bg-indigo-400/15 px-2 py-0.5 text-xs font-medium text-indigo-300">
+                    Modified
+                  </span>
+                )}
+              </div>
+              <p className="truncate text-sm text-gray-400">{track.metadata.artist || '—'}</p>
 
-  return <TrackSuccessCard track={track} onSelect={onSelect} />
+              {(track.metadata.album || track.metadata.year) && (
+                <p className="truncate text-sm text-gray-400">
+                  {track.metadata.album || ''}
+                  {track.metadata.album && track.metadata.year ? ' · ' : ''}
+                  {track.metadata.year ?? ''}
+                </p>
+              )}
+            </>
+          ) : (
+            <>
+              <h2 className="truncate text-lg font-semibold">
+                {isError ? track.fileName : `your track ${track.status}...`}
+              </h2>
+              {isError && <p className="text-xs text-rose-400">{track.message}</p>}
+            </>
+          )}
+
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 mt-auto">
+            {isSuccess && (
+              <span className="whitespace-nowrap" title={track.fileName}>
+                {truncateMiddle(track.fileName, 12)}
+              </span>
+            )}
+            <span>{formatFileSize(track.fileSize)}</span>
+            {isSuccess && track.metadata.genre && <span>{track.metadata.genre}</span>}
+            {isSuccess && track.metadata.trackNumber && (
+              <span>
+                Track {track.metadata.trackNumber}
+                {track.metadata.totalTracks ? ` of ${track.metadata.totalTracks}` : ''}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    </button>
+  )
 }
