@@ -1,4 +1,5 @@
 import type { TrackMetadata } from '@/app/shared/interface'
+import type { AudioProcessingCoverOperation } from './workers/audio-processing.types'
 
 type TrackReadItemBase = {
   id: string
@@ -31,3 +32,14 @@ export type TrackDownloadState =
   | { status: 'downloading' }
   | { status: 'error'; message: string }
   | null
+
+export type TrackBatchUpdate = {
+  trackId: string
+  metadata: TrackMetadata
+  coverOperation: AudioProcessingCoverOperation
+}
+
+export type TrackSaveResult = {
+  metadata: TrackMetadata
+  coverPreviewUrl: string | null
+}

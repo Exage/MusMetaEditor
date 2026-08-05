@@ -1,6 +1,7 @@
 'use client'
 
 import { Container } from '@/app/shared/components/container'
+import { ButtonSecondary } from '@/app/shared/components/button-secondary'
 import { AppLogo } from '@/app/shared/components/logo'
 import { MetadataEditor } from './components/metadata-editor'
 import { SvgSprites } from './components/svg-sprites'
@@ -12,16 +13,24 @@ export function HomeScreen() {
   const {
     tracks,
     selectedTrackId,
+    metadataEditorTab,
+    isRestoringTracks,
     isSaving,
     isSaveBlocked,
     saveError,
     isDownloading,
-    isDownloadBlocked,
     isDownloadAllBlocked,
     downloadError,
+    isClearingTracks,
+    removingTrackId,
+    isTrackRemovalBlocked,
+    isClearTracksBlocked,
+    storageError,
     handleAddTracks,
+    handleClearTracks,
     handleDownloadAllTracks,
-    handleDownloadTrack,
+    handleMetadataEditorTabChange,
+    handleRemoveTrack,
     handleSaveTrack,
     handleSelectTrack,
   } = useHomeScreenHook()
@@ -35,8 +44,20 @@ export function HomeScreen() {
           <div className="text-center">
             <AppLogo />
           </div>
-
-          {tracks.length === 0 && (
+          {storageError && (
+            <p
+              role="alert"
+              className="mx-auto w-full max-w-3xl rounded-2xl bg-amber-500/10 px-4 py-3 text-sm text-amber-300"
+            >
+              {storageError}
+            </p>
+          )}
+          {tracks.length === 0 && isRestoringTracks && (
+            <div className="mx-auto w-full max-w-3xl rounded-3xl border-2 border-dashed border-gray-700 p-8 text-center text-sm text-gray-400">
+              Restoring saved tracks...
+            </div>
+          )}
+          {tracks.length === 0 && !isRestoringTracks && (
             <div className="max-w-3xl w-full mx-auto">
               <TrackUploadInput label="Select MP3 files" onFilesSelected={handleAddTracks} />
             </div>
@@ -45,27 +66,48 @@ export function HomeScreen() {
           {tracks.length > 0 && (
             <div className="w-full grid grid-cols-[1fr_390px] gap-4">
               <div className="flex flex-col gap-4">
+                <div className="flex gap-4">
+                  <ButtonSecondary
+                    variant="danger"
+                    disabled={isClearTracksBlocked}
+                    onClick={handleClearTracks}
+                  >
+                    {isClearingTracks ? 'Clearing...' : 'Clear all tracks'}
+                  </ButtonSecondary>
+                </div>
                 {tracks.map((track) => (
-                  <TrackReadCard key={track.id} track={track} onSelect={handleSelectTrack} />
+                  <TrackReadCard
+                    key={track.id}
+                    track={track}
+                    isSelected={track.id === selectedTrackId}
+                    isRemoveDisabled={isTrackRemovalBlocked}
+                    isRemoving={track.id === removingTrackId}
+                    onRemove={handleRemoveTrack}
+                    onSelect={handleSelectTrack}
+                  />
                 ))}
               </div>
 
               <div className="relative">
                 <div className="sticky top-4 flex flex-col gap-4">
-                  <TrackUploadInput label="Add MP3 files" onFilesSelected={handleAddTracks} />
+                  <TrackUploadInput
+                    label="Add MP3 files"
+                    disabled={isClearingTracks || Boolean(removingTrackId)}
+                    onFilesSelected={handleAddTracks}
+                  />
                   <MetadataEditor
                     tracks={tracks}
                     selectedTrackId={selectedTrackId}
+                    currentTab={metadataEditorTab}
                     isSaving={isSaving}
                     isSaveBlocked={isSaveBlocked}
                     saveError={saveError}
                     isDownloading={isDownloading}
-                    isDownloadBlocked={isDownloadBlocked}
                     isDownloadAllBlocked={isDownloadAllBlocked}
                     downloadError={downloadError}
                     onSave={handleSaveTrack}
-                    onDownloadTrack={handleDownloadTrack}
                     onDownloadAllTracks={handleDownloadAllTracks}
+                    onTabChange={handleMetadataEditorTabChange}
                   />
                 </div>
               </div>

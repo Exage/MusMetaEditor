@@ -9,14 +9,21 @@ const AUDIO_FILE_ACCEPT = [
 type TrackUploadInputProps = {
   label: string
   className?: string
+  disabled?: boolean
   onFilesSelected: (files: FileList) => void
 }
 
-export function TrackUploadInput({ label, className, onFilesSelected }: TrackUploadInputProps) {
+export function TrackUploadInput({
+  label,
+  className,
+  disabled = false,
+  onFilesSelected,
+}: TrackUploadInputProps) {
   return (
     <label
       className={mergeClassNames(
         'flex cursor-pointer flex-col items-center gap-2 rounded-3xl border-2 border-dashed border-gray-500 p-8 hover:border-gray-400',
+        disabled && 'pointer-events-none cursor-not-allowed opacity-50',
         className
       )}
     >
@@ -25,6 +32,7 @@ export function TrackUploadInput({ label, className, onFilesSelected }: TrackUpl
         accept={AUDIO_FILE_ACCEPT}
         type="file"
         multiple
+        disabled={disabled}
         className="hidden"
         onChange={(event) => {
           const fileList = event.currentTarget.files

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   MAX_AUDIO_FILE_SIZE,
   MAX_AUDIO_FILES,
@@ -8,13 +8,37 @@ import {
   SUPPORTED_AUDIO_FORMATS,
 } from '@/app/shared/constants'
 import type { TrackMetadata } from '@/app/shared/interface'
-import type { TrackDownloadState, TrackReadItem, TrackSaveState } from './home.types'
+import type {
+  TrackBatchUpdate,
+  TrackDownloadState,
+  TrackReadItem,
+  TrackSaveResult,
+  TrackSaveState,
+} from './home.types'
+import {
+  clearStoredTracks,
+  deleteStoredTrack,
+  loadStoredTracks,
+  requestPersistentTrackStorage,
+  saveStoredTracks,
+} from './tracks-storage'
 import { AudioProcessingWorkerClient } from './workers/audio-processing.worker-client'
 import type { AudioProcessingCoverOperation } from './workers/audio-processing.types'
 
 let trackIdCounter = 0
 
 const createTrackId = () => `track_${Date.now()}_${++trackIdCounter}`
+
+const isSupportedAudioFile = (file: File) => {
+  const hasSupportedMimeType = SUPPORTED_AUDIO_FORMATS.mp3.mimeTypes.includes(
+    file.type as (typeof SUPPORTED_AUDIO_FORMATS.mp3.mimeTypes)[number]
+  )
+  const hasSupportedExtension = SUPPORTED_AUDIO_FORMATS.mp3.extensions.some((ext) =>
+    file.name.toLowerCase().endsWith(`.${ext}`)
+  )
+
+  return hasSupportedMimeType || hasSupportedExtension
+}
 
 const logQueue = (event: string, details: Record<string, unknown> = {}) => {
   console.info('[Home audio queue]', event, details)
@@ -35,16 +59,46 @@ const downloadFile = (file: Blob, fileName: string) => {
 export function useHomeScreenHook() {
   const [tracks, setTracks] = useState<TrackReadItem[]>([])
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null)
+  const [metadataEditorTab, setMetadataEditorTab] = useState<'single' | 'album'>('single')
   const [saveState, setSaveState] = useState<TrackSaveState>(null)
   const [downloadState, setDownloadState] = useState<TrackDownloadState>(null)
+  const [isRestoringTracks, setIsRestoringTracks] = useState(true)
+  const [isClearingTracks, setIsClearingTracks] = useState(false)
+  const [removingTrackId, setRemovingTrackId] = useState<string | null>(null)
+  const [storageError, setStorageError] = useState<string | null>(null)
 
   const workerClientRef = useRef<AudioProcessingWorkerClient | null>(null)
   const filesByTrackIdRef = useRef(new Map<string, File>())
+  const trackOrderByIdRef = useRef(new Map<string, number>())
   const pendingTrackIdsRef = useRef<string[]>([])
   const isQueueRunningRef = useRef(false)
   const coverPreviewUrlsRef = useRef(new Map<string, string>())
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const trackStorageQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const isScreenMountedRef = useRef(true)
 
-  const processQueuedTracks = async () => {
+  const reportTrackStorageError = useCallback((error: unknown) => {
+    if (!isScreenMountedRef.current) {
+      return
+    }
+
+    console.error('[Home track storage] operation failed', {
+      errorType: error instanceof Error ? error.name : typeof error,
+    })
+    setStorageError(
+      error instanceof Error ? error.message : 'Tracks could not be saved in browser storage'
+    )
+  }, [])
+
+  const enqueueTrackStorageOperation = useCallback((operation: () => Promise<void>) => {
+    const queuedOperation = trackStorageQueueRef.current.then(operation, operation)
+
+    trackStorageQueueRef.current = queuedOperation.catch(() => undefined)
+
+    return queuedOperation
+  }, [])
+
+  const processQueuedTracks = useCallback(async (): Promise<void> => {
     const client = workerClientRef.current
 
     if (!client) {
@@ -156,39 +210,30 @@ export function useHomeScreenHook() {
     } finally {
       isQueueRunningRef.current = false
       logQueue('stopped', { pendingCount: pendingTrackIdsRef.current.length })
-
-      // A track can be queued after the loop sees an empty queue but before this flag resets.
-      if (pendingTrackIdsRef.current.length > 0) {
-        logQueue('restarting to process tracks added during shutdown', {
-          pendingCount: pendingTrackIdsRef.current.length,
-        })
-        void processQueuedTracks()
-      }
     }
-  }
+  }, [])
 
   const handleAddTracks = (fileList: FileList) => {
+    if (isRestoringTracks || isClearingTracks || removingTrackId) {
+      return
+    }
+
     const files = Array.from(fileList)
     logQueue('files selected', { selectedCount: files.length })
 
     const currentFiles = Array.from(filesByTrackIdRef.current.values())
     let pendingTotalSize = currentFiles.reduce((size, file) => size + file.size, 0)
-    let candidateIndex = currentFiles.length
+    let acceptedTrackCount = currentFiles.length
+    let nextTrackOrder = Math.max(-1, ...Array.from(trackOrderByIdRef.current.values())) + 1
     const acceptedTracks: TrackReadItem[] = []
+    const tracksToStore: { id: string; file: File; order: number }[] = []
 
     for (const file of files) {
-      if (candidateIndex >= MAX_AUDIO_FILES) {
+      if (acceptedTrackCount >= MAX_AUDIO_FILES) {
         break
       }
 
-      const hasSupportedMimeType = SUPPORTED_AUDIO_FORMATS.mp3.mimeTypes.includes(
-        file.type as (typeof SUPPORTED_AUDIO_FORMATS.mp3.mimeTypes)[number]
-      )
-      const hasSupportedExtension = SUPPORTED_AUDIO_FORMATS.mp3.extensions.some((ext) =>
-        file.name.toLowerCase().endsWith(`.${ext}`)
-      )
-
-      if (!hasSupportedMimeType && !hasSupportedExtension) {
+      if (!isSupportedAudioFile(file)) {
         continue
       }
 
@@ -203,8 +248,10 @@ export function useHomeScreenHook() {
       }
 
       const trackId = createTrackId()
+      const trackOrder = nextTrackOrder
 
       filesByTrackIdRef.current.set(trackId, file)
+      trackOrderByIdRef.current.set(trackId, trackOrder)
       pendingTrackIdsRef.current.push(trackId)
       logQueue('track queued', {
         trackId,
@@ -217,8 +264,10 @@ export function useHomeScreenHook() {
         fileSize: file.size,
         status: 'queued',
       })
+      tracksToStore.push({ id: trackId, file, order: trackOrder })
 
-      candidateIndex += 1
+      acceptedTrackCount += 1
+      nextTrackOrder += 1
     }
 
     logQueue('selection accepted', {
@@ -228,6 +277,16 @@ export function useHomeScreenHook() {
 
     if (acceptedTracks.length > 0) {
       setTracks((prev) => [...prev, ...acceptedTracks])
+      setStorageError(null)
+
+      void enqueueTrackStorageOperation(() => saveStoredTracks(tracksToStore, true)).catch(
+        reportTrackStorageError
+      )
+      void requestPersistentTrackStorage().catch(() => false)
+    }
+
+    if (currentFiles.length === 0 && acceptedTracks.length === 1) {
+      setSelectedTrackId(acceptedTracks[0].id)
     }
 
     if (!isQueueRunningRef.current && pendingTrackIdsRef.current.length > 0) {
@@ -240,14 +299,20 @@ export function useHomeScreenHook() {
 
   const handleSelectTrack = (trackId: string) => {
     setSelectedTrackId(trackId)
+    setMetadataEditorTab('single')
   }
 
-  const handleSaveTrack = async (
+  const handleMetadataEditorTabChange = (tab: 'single' | 'album') => {
+    setMetadataEditorTab(tab)
+  }
+
+  const saveTrack = async (
     trackId: string,
     fileName: string,
     metadata: TrackMetadata,
-    coverOperation: AudioProcessingCoverOperation
-  ): Promise<TrackMetadata | null> => {
+    coverOperation: AudioProcessingCoverOperation,
+    downloadAfterSave: boolean
+  ): Promise<TrackSaveResult | null> => {
     const client = workerClientRef.current
     const sourceFile = filesByTrackIdRef.current.get(trackId)
 
@@ -261,7 +326,12 @@ export function useHomeScreenHook() {
       return null
     }
 
-    if (isQueueRunningRef.current || downloadState?.status === 'downloading') {
+    if (
+      isQueueRunningRef.current ||
+      downloadState?.status === 'downloading' ||
+      isClearingTracks ||
+      removingTrackId
+    ) {
       setSaveState({
         trackId,
         status: 'error',
@@ -282,6 +352,19 @@ export function useHomeScreenHook() {
       })
 
       filesByTrackIdRef.current.set(trackId, outputFile)
+      const trackOrder = trackOrderByIdRef.current.get(trackId)
+
+      if (trackOrder !== undefined) {
+        try {
+          await enqueueTrackStorageOperation(() =>
+            saveStoredTracks([{ id: trackId, file: outputFile, order: trackOrder }])
+          )
+          setStorageError(null)
+        } catch (error) {
+          reportTrackStorageError(error)
+        }
+      }
+
       let updatedCoverPreviewUrl: string | null = null
 
       if (coverOperation.mode !== 'keep') {
@@ -310,7 +393,7 @@ export function useHomeScreenHook() {
                 fileSize: outputFile.size,
                 mimeType: outputFile.type,
                 metadata: result.metadata,
-                editStatus: 'modified',
+                editStatus: 'unchanged',
                 coverPreviewUrl:
                   coverOperation.mode === 'keep' ? track.coverPreviewUrl : updatedCoverPreviewUrl,
               }
@@ -318,9 +401,19 @@ export function useHomeScreenHook() {
         )
       )
 
+      if (downloadAfterSave) {
+        downloadFile(outputFile, outputFile.name)
+      }
+
       setSaveState(null)
 
-      return result.metadata
+      return {
+        metadata: result.metadata,
+        coverPreviewUrl:
+          coverOperation.mode === 'keep'
+            ? (coverPreviewUrlsRef.current.get(trackId) ?? null)
+            : updatedCoverPreviewUrl,
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to save MP3 metadata'
 
@@ -330,7 +423,22 @@ export function useHomeScreenHook() {
     }
   }
 
-  const handleDownloadAllTracks = async () => {
+  const handleSaveTrack = (
+    trackId: string,
+    fileName: string,
+    metadata: TrackMetadata,
+    coverOperation: AudioProcessingCoverOperation,
+    downloadAfterSave: boolean
+  ): Promise<TrackSaveResult | null> =>
+    new Promise((resolve) => {
+      const runSave = async () => {
+        resolve(await saveTrack(trackId, fileName, metadata, coverOperation, downloadAfterSave))
+      }
+
+      saveQueueRef.current = saveQueueRef.current.then(runSave, runSave)
+    })
+
+  const handleDownloadAllTracks = async (updates: TrackBatchUpdate[]) => {
     const client = workerClientRef.current
 
     if (!client) {
@@ -339,33 +447,12 @@ export function useHomeScreenHook() {
       return
     }
 
-    const files: File[] = []
-    const downloadedTrackIds = new Set<string>()
-
-    for (const track of tracks) {
-      if (track.status !== 'success') {
-        continue
-      }
-
-      const file = filesByTrackIdRef.current.get(track.id)
-
-      if (!file) {
-        setDownloadState({
-          status: 'error',
-          message: 'A processed MP3 is no longer available',
-        })
-
-        return
-      }
-
-      files.push(file)
-      downloadedTrackIds.add(track.id)
-    }
-
     if (
       isQueueRunningRef.current ||
       saveState?.status === 'saving' ||
-      downloadState?.status === 'downloading'
+      downloadState?.status === 'downloading' ||
+      isClearingTracks ||
+      removingTrackId
     ) {
       setDownloadState({
         status: 'error',
@@ -375,7 +462,7 @@ export function useHomeScreenHook() {
       return
     }
 
-    if (files.length === 0) {
+    if (updates.length === 0) {
       setDownloadState({
         status: 'error',
         message: 'There are no tracks to download',
@@ -387,7 +474,34 @@ export function useHomeScreenHook() {
     setDownloadState({ status: 'downloading' })
 
     try {
-      const result = await client.archive(files)
+      const updatesByTrackId = new Map(updates.map((update) => [update.trackId, update]))
+      const outputFiles: File[] = []
+      const downloadedTrackIds = new Set<string>()
+
+      for (const track of tracks) {
+        if (track.status !== 'success') {
+          continue
+        }
+
+        const sourceFile = filesByTrackIdRef.current.get(track.id)
+        const update = updatesByTrackId.get(track.id)
+
+        if (!sourceFile || !update) {
+          throw new Error('A processed MP3 is no longer available')
+        }
+
+        const result = await client.write(sourceFile, update.metadata, update.coverOperation)
+
+        outputFiles.push(
+          new File([result.outputBuffer], sourceFile.name, {
+            type: sourceFile.type || 'audio/mpeg',
+            lastModified: Date.now(),
+          })
+        )
+        downloadedTrackIds.add(track.id)
+      }
+
+      const result = await client.archive(outputFiles)
       downloadFile(new Blob([result.outputBuffer], { type: 'application/zip' }), 'tracks.zip')
       setTracks((currentTracks) =>
         currentTracks.map((track) =>
@@ -405,60 +519,206 @@ export function useHomeScreenHook() {
     }
   }
 
-  const handleDownloadTrack = (trackId: string) => {
-    const track = tracks.find((item) => item.id === trackId)
-    const file = filesByTrackIdRef.current.get(trackId)
-
-    if (!track || track.status !== 'success' || track.editStatus !== 'modified') {
-      setDownloadState({
-        status: 'error',
-        message: 'Save changes before downloading the track',
-      })
-
+  const handleRemoveTrack = async (trackId: string) => {
+    if (
+      isQueueRunningRef.current ||
+      saveState?.status === 'saving' ||
+      downloadState?.status === 'downloading' ||
+      isRestoringTracks ||
+      isClearingTracks ||
+      removingTrackId
+    ) {
       return
     }
 
-    if (!file) {
-      setDownloadState({
-        status: 'error',
-        message: 'The selected MP3 is no longer available',
-      })
+    const removedTrackIndex = tracks.findIndex((track) => track.id === trackId)
 
+    if (removedTrackIndex === -1) {
       return
     }
 
-    setDownloadState(null)
-    downloadFile(file, file.name)
-    setTracks((currentTracks) =>
-      currentTracks.map((item) =>
-        item.id === trackId && item.status === 'success'
-          ? { ...item, editStatus: 'unchanged' }
-          : item
+    const nextSelectedTrack = [
+      ...tracks.slice(removedTrackIndex + 1),
+      ...tracks.slice(0, removedTrackIndex),
+    ].find((track) => track.id !== trackId && track.status === 'success')
+
+    setRemovingTrackId(trackId)
+
+    try {
+      await enqueueTrackStorageOperation(() => deleteStoredTrack(trackId))
+
+      const coverPreviewUrl = coverPreviewUrlsRef.current.get(trackId)
+
+      if (coverPreviewUrl) {
+        URL.revokeObjectURL(coverPreviewUrl)
+      }
+
+      coverPreviewUrlsRef.current.delete(trackId)
+      filesByTrackIdRef.current.delete(trackId)
+      trackOrderByIdRef.current.delete(trackId)
+      pendingTrackIdsRef.current = pendingTrackIdsRef.current.filter(
+        (pendingTrackId) => pendingTrackId !== trackId
       )
+      setTracks((currentTracks) => currentTracks.filter((track) => track.id !== trackId))
+      setSelectedTrackId((currentSelectedTrackId) =>
+        currentSelectedTrackId === trackId
+          ? (nextSelectedTrack?.id ?? null)
+          : currentSelectedTrackId
+      )
+      setSaveState((currentSaveState) =>
+        currentSaveState?.trackId === trackId ? null : currentSaveState
+      )
+      setStorageError(null)
+    } catch (error) {
+      reportTrackStorageError(error)
+    } finally {
+      if (isScreenMountedRef.current) {
+        setRemovingTrackId(null)
+      }
+    }
+  }
+
+  const handleClearTracks = async () => {
+    if (
+      isQueueRunningRef.current ||
+      saveState?.status === 'saving' ||
+      downloadState?.status === 'downloading' ||
+      isRestoringTracks ||
+      isClearingTracks ||
+      removingTrackId
+    ) {
+      return
+    }
+
+    const shouldClearTracks = window.confirm(
+      'Remove all tracks from this editor and browser storage? Your original files will not be deleted.'
     )
+
+    if (!shouldClearTracks) {
+      return
+    }
+
+    setIsClearingTracks(true)
+
+    try {
+      await enqueueTrackStorageOperation(clearStoredTracks)
+
+      for (const url of coverPreviewUrlsRef.current.values()) {
+        URL.revokeObjectURL(url)
+      }
+
+      coverPreviewUrlsRef.current.clear()
+      filesByTrackIdRef.current.clear()
+      trackOrderByIdRef.current.clear()
+      pendingTrackIdsRef.current = []
+      setTracks([])
+      setSelectedTrackId(null)
+      setMetadataEditorTab('single')
+      setSaveState(null)
+      setDownloadState(null)
+      setStorageError(null)
+    } catch (error) {
+      reportTrackStorageError(error)
+    } finally {
+      if (isScreenMountedRef.current) {
+        setIsClearingTracks(false)
+      }
+    }
   }
 
   useEffect(() => {
     const client = new AudioProcessingWorkerClient()
     const currentCoverUrls = coverPreviewUrlsRef.current
     const currentFiles = filesByTrackIdRef.current
+    const currentTrackOrders = trackOrderByIdRef.current
+    let isDisposed = false
 
+    isScreenMountedRef.current = true
     workerClientRef.current = client
     logQueue('worker client initialized')
 
+    const restoreTracks = async () => {
+      try {
+        const storedTracks = await loadStoredTracks()
+
+        if (isDisposed) {
+          return
+        }
+
+        const restoredTracks: TrackReadItem[] = []
+        let restoredTotalSize = 0
+        let skippedTrackCount = 0
+
+        for (const storedTrack of storedTracks) {
+          const nextTotalSize = restoredTotalSize + storedTrack.file.size
+
+          if (
+            restoredTracks.length >= MAX_AUDIO_FILES ||
+            !isSupportedAudioFile(storedTrack.file) ||
+            storedTrack.file.size > MAX_AUDIO_FILE_SIZE ||
+            nextTotalSize > MAX_AUDIO_TOTAL_SIZE
+          ) {
+            skippedTrackCount += 1
+            continue
+          }
+
+          currentFiles.set(storedTrack.id, storedTrack.file)
+          currentTrackOrders.set(storedTrack.id, storedTrack.order)
+          pendingTrackIdsRef.current.push(storedTrack.id)
+          restoredTracks.push({
+            id: storedTrack.id,
+            fileName: storedTrack.file.name,
+            fileSize: storedTrack.file.size,
+            status: 'queued',
+          })
+          restoredTotalSize = nextTotalSize
+        }
+
+        if (restoredTracks.length > 0) {
+          setTracks(restoredTracks)
+
+          if (restoredTracks.length === 1) {
+            setSelectedTrackId(restoredTracks[0].id)
+          }
+
+          void processQueuedTracks()
+        }
+
+        if (skippedTrackCount > 0) {
+          setStorageError('Some saved tracks could not be restored because they exceed file limits')
+        }
+
+        void requestPersistentTrackStorage().catch(() => false)
+      } catch (error) {
+        if (!isDisposed) {
+          reportTrackStorageError(error)
+        }
+      } finally {
+        if (!isDisposed) {
+          setIsRestoringTracks(false)
+        }
+      }
+    }
+
+    void restoreTracks()
+
     return () => {
+      isDisposed = true
+      isScreenMountedRef.current = false
+
       for (const url of currentCoverUrls.values()) {
         URL.revokeObjectURL(url)
       }
 
       currentCoverUrls.clear()
       currentFiles.clear()
+      currentTrackOrders.clear()
       pendingTrackIdsRef.current = []
       client.dispose()
       workerClientRef.current = null
       logQueue('worker client disposed')
     }
-  }, [])
+  }, [processQueuedTracks, reportTrackStorageError])
 
   const isSaving = saveState?.status === 'saving'
   const isDownloading = downloadState?.status === 'downloading'
@@ -475,16 +735,33 @@ export function useHomeScreenHook() {
   return {
     tracks,
     selectedTrackId,
+    metadataEditorTab,
+    isRestoringTracks,
     isSaving,
-    isSaveBlocked: isSaving || isDownloading || hasPendingReads,
+    isSaveBlocked:
+      isSaving || isDownloading || hasPendingReads || isClearingTracks || Boolean(removingTrackId),
     saveError,
     isDownloading,
-    isDownloadBlocked: isSaving || isDownloading || hasPendingReads,
-    isDownloadAllBlocked: isSaving || isDownloading || hasPendingReads || !hasSuccessfulTracks,
+    isDownloadAllBlocked:
+      isSaving ||
+      isDownloading ||
+      hasPendingReads ||
+      isClearingTracks ||
+      Boolean(removingTrackId) ||
+      !hasSuccessfulTracks,
     downloadError,
+    isClearingTracks,
+    removingTrackId,
+    isTrackRemovalBlocked:
+      isSaving || isDownloading || hasPendingReads || isClearingTracks || Boolean(removingTrackId),
+    isClearTracksBlocked:
+      isSaving || isDownloading || hasPendingReads || isClearingTracks || Boolean(removingTrackId),
+    storageError,
     handleAddTracks,
+    handleClearTracks,
     handleDownloadAllTracks,
-    handleDownloadTrack,
+    handleMetadataEditorTabChange,
+    handleRemoveTrack,
     handleSaveTrack,
     handleSelectTrack,
   }

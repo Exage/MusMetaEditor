@@ -51,3 +51,12 @@ export const TRACK_METADATA_FIELDS = {
   keyof TrackMetadata,
   { label: string; placeholder: string; inputType: 'text' | 'number'; max?: number }
 >
+
+export const ALBUM_METADATA_FIELDS = {
+  album: TRACK_METADATA_FIELDS.album,
+  albumArtist: TRACK_METADATA_FIELDS.albumArtist,
+  year: TRACK_METADATA_FIELDS.year,
+  totalTracks: TRACK_METADATA_FIELDS.totalTracks,
+  totalDiscs: TRACK_METADATA_FIELDS.totalDiscs,
+  language: TRACK_METADATA_FIELDS.language,
+} as const
