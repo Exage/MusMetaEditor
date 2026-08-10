@@ -8,6 +8,7 @@ import {
   SUPPORTED_AUDIO_FORMATS,
 } from '@/app/shared/constants'
 import type { TrackMetadata } from '@/app/shared/interface'
+import { logger } from '@/app/shared/utils'
 import type {
   TrackBatchUpdate,
   TrackDownloadState,
@@ -24,8 +25,10 @@ import {
 } from './tracks-storage'
 import { AudioProcessingWorkerClient } from './workers/audio-processing.worker-client'
 import type { AudioProcessingCoverOperation } from './workers/audio-processing.types'
+import { useMetadataEditorHook } from './components/metadata-editor/metadata-editor.hook'
 
 let trackIdCounter = 0
+const RESTORE_RELOAD_DELAY_MS = 5_000
 
 const createTrackId = () => `track_${Date.now()}_${++trackIdCounter}`
 
@@ -41,7 +44,11 @@ const isSupportedAudioFile = (file: File) => {
 }
 
 const logQueue = (event: string, details: Record<string, unknown> = {}) => {
-  console.info('[Home audio queue]', event, details)
+  logger.info('[Home audio queue]', event, details)
+}
+
+const logTrackRestore = (event: string, details: Record<string, unknown> = {}) => {
+  logger.warn('[Home track restore]', event, details)
 }
 
 const downloadFile = (file: Blob, fileName: string) => {
@@ -63,6 +70,7 @@ export function useHomeScreenHook() {
   const [saveState, setSaveState] = useState<TrackSaveState>(null)
   const [downloadState, setDownloadState] = useState<TrackDownloadState>(null)
   const [isRestoringTracks, setIsRestoringTracks] = useState(true)
+  const [isRestoreReloadAvailable, setIsRestoreReloadAvailable] = useState(false)
   const [isClearingTracks, setIsClearingTracks] = useState(false)
   const [removingTrackId, setRemovingTrackId] = useState<string | null>(null)
   const [storageError, setStorageError] = useState<string | null>(null)
@@ -82,7 +90,7 @@ export function useHomeScreenHook() {
       return
     }
 
-    console.error('[Home track storage] operation failed', {
+    logger.error('[Home track storage] operation failed', {
       errorType: error instanceof Error ? error.name : typeof error,
     })
     setStorageError(
@@ -125,7 +133,7 @@ export function useHomeScreenHook() {
 
         if (!file) {
           pendingTrackIdsRef.current.shift()
-          console.warn('[Home audio queue] removed missing track file', { trackId })
+          logger.warn('[Home audio queue] removed missing track file', { trackId })
           continue
         }
 
@@ -179,15 +187,37 @@ export function useHomeScreenHook() {
         } catch (error) {
           if (
             error instanceof Error &&
-            (error.message === 'Audio reading was cancelled' ||
-              error.message === 'Audio worker was disposed')
+            (error.message === 'Audio processing was cancelled' ||
+              error.message === 'Audio reading was cancelled' ||
+              error.message === 'Audio worker was disposed' ||
+              error.message === 'Audio worker was restarted')
           ) {
-            console.warn('[Home audio queue] reading interrupted', { trackId })
+            if (isScreenMountedRef.current && filesByTrackIdRef.current.has(trackId)) {
+              pendingTrackIdsRef.current.unshift(trackId)
+              setTracks((currentTracks) =>
+                currentTracks.map((track) =>
+                  track.id === trackId
+                    ? {
+                        id: track.id,
+                        fileName: track.fileName,
+                        fileSize: track.fileSize,
+                        status: 'queued' as const,
+                      }
+                    : track
+                )
+              )
+            }
 
-            return
+            logger.warn('[Home audio queue] reading interrupted', {
+              trackId,
+              reason: error.message,
+              requeued: pendingTrackIdsRef.current[0] === trackId,
+            })
+
+            continue
           }
 
-          console.error('[Home audio queue] reading failed', {
+          logger.error('[Home audio queue] reading failed', {
             trackId,
             errorType: error instanceof Error ? error.name : typeof error,
           })
@@ -559,6 +589,11 @@ export function useHomeScreenHook() {
       pendingTrackIdsRef.current = pendingTrackIdsRef.current.filter(
         (pendingTrackId) => pendingTrackId !== trackId
       )
+
+      if (tracks.length === 1) {
+        metadataEditor.resetMetadataEditor()
+      }
+
       setTracks((currentTracks) => currentTracks.filter((track) => track.id !== trackId))
       setSelectedTrackId((currentSelectedTrackId) =>
         currentSelectedTrackId === trackId
@@ -611,6 +646,7 @@ export function useHomeScreenHook() {
       filesByTrackIdRef.current.clear()
       trackOrderByIdRef.current.clear()
       pendingTrackIdsRef.current = []
+      metadataEditor.resetMetadataEditor()
       setTracks([])
       setSelectedTrackId(null)
       setMetadataEditorTab('single')
@@ -632,16 +668,43 @@ export function useHomeScreenHook() {
     const currentFiles = filesByTrackIdRef.current
     const currentTrackOrders = trackOrderByIdRef.current
     let isDisposed = false
+    let restoreAttempt = 0
 
     isScreenMountedRef.current = true
     workerClientRef.current = client
     logQueue('worker client initialized')
 
-    const restoreTracks = async () => {
+    const restoreTracks = async (reason: 'initial' | 'pageshow') => {
+      const currentRestoreAttempt = ++restoreAttempt
+      const startedAt = performance.now()
+      setIsRestoreReloadAvailable(false)
+
+      const reloadAvailabilityTimeoutId = window.setTimeout(() => {
+        if (!isDisposed && currentRestoreAttempt === restoreAttempt) {
+          setIsRestoreReloadAvailable(true)
+          logTrackRestore('reload action shown', {
+            attempt: currentRestoreAttempt,
+            elapsedMs: Math.round(performance.now() - startedAt),
+          })
+        }
+      }, RESTORE_RELOAD_DELAY_MS)
+
+      logTrackRestore('attempt started', {
+        attempt: currentRestoreAttempt,
+        reason,
+        fileReferenceCount: currentFiles.size,
+      })
+
       try {
         const storedTracks = await loadStoredTracks()
 
-        if (isDisposed) {
+        if (isDisposed || currentRestoreAttempt !== restoreAttempt) {
+          logTrackRestore('attempt result ignored', {
+            attempt: currentRestoreAttempt,
+            isDisposed,
+            isSuperseded: currentRestoreAttempt !== restoreAttempt,
+            elapsedMs: Math.round(performance.now() - startedAt),
+          })
           return
         }
 
@@ -688,23 +751,94 @@ export function useHomeScreenHook() {
           setStorageError('Some saved tracks could not be restored because they exceed file limits')
         }
 
+        logTrackRestore('attempt succeeded', {
+          attempt: currentRestoreAttempt,
+          storedCount: storedTracks.length,
+          restoredCount: restoredTracks.length,
+          skippedCount: skippedTrackCount,
+          elapsedMs: Math.round(performance.now() - startedAt),
+        })
+
         void requestPersistentTrackStorage().catch(() => false)
       } catch (error) {
-        if (!isDisposed) {
+        if (!isDisposed && currentRestoreAttempt === restoreAttempt) {
+          logger.error('[Home track restore] attempt failed', {
+            attempt: currentRestoreAttempt,
+            elapsedMs: Math.round(performance.now() - startedAt),
+            errorType: error instanceof Error ? error.name : typeof error,
+          })
           reportTrackStorageError(error)
+        } else {
+          logTrackRestore('attempt error ignored', {
+            attempt: currentRestoreAttempt,
+            isDisposed,
+            isSuperseded: currentRestoreAttempt !== restoreAttempt,
+            elapsedMs: Math.round(performance.now() - startedAt),
+          })
         }
       } finally {
-        if (!isDisposed) {
+        window.clearTimeout(reloadAvailabilityTimeoutId)
+
+        if (!isDisposed && currentRestoreAttempt === restoreAttempt) {
           setIsRestoringTracks(false)
+          setIsRestoreReloadAvailable(false)
+          logTrackRestore('restoring state cleared', {
+            attempt: currentRestoreAttempt,
+            elapsedMs: Math.round(performance.now() - startedAt),
+          })
         }
       }
     }
 
-    void restoreTracks()
+    const handlePageShow = (event: PageTransitionEvent) => {
+      logTrackRestore('pageshow', {
+        persisted: event.persisted,
+        fileReferenceCount: currentFiles.size,
+        pendingCount: pendingTrackIdsRef.current.length,
+        isQueueRunning: isQueueRunningRef.current,
+      })
+
+      if (!event.persisted) {
+        return
+      }
+
+      workerClientRef.current?.restart()
+
+      if (currentFiles.size > 0) {
+        setIsRestoringTracks(false)
+        setIsRestoreReloadAvailable(false)
+        return
+      }
+
+      setIsRestoringTracks(true)
+      void restoreTracks('pageshow')
+    }
+
+    const handlePageHide = (event: PageTransitionEvent) => {
+      logTrackRestore('pagehide', {
+        persisted: event.persisted,
+        fileReferenceCount: currentFiles.size,
+        pendingCount: pendingTrackIdsRef.current.length,
+        isQueueRunning: isQueueRunningRef.current,
+      })
+    }
+
+    window.addEventListener('pageshow', handlePageShow)
+    window.addEventListener('pagehide', handlePageHide)
+    void restoreTracks('initial')
 
     return () => {
       isDisposed = true
+      restoreAttempt += 1
       isScreenMountedRef.current = false
+      window.removeEventListener('pageshow', handlePageShow)
+      window.removeEventListener('pagehide', handlePageHide)
+      logTrackRestore('screen effect disposed', {
+        finalAttempt: restoreAttempt,
+        fileReferenceCount: currentFiles.size,
+        pendingCount: pendingTrackIdsRef.current.length,
+        isQueueRunning: isQueueRunningRef.current,
+      })
 
       for (const url of currentCoverUrls.values()) {
         URL.revokeObjectURL(url)
@@ -731,12 +865,18 @@ export function useHomeScreenHook() {
       ? saveState.message
       : null
   const downloadError = downloadState?.status === 'error' ? downloadState.message : null
+  const metadataEditor = useMetadataEditorHook({
+    tracks,
+    onSave: handleSaveTrack,
+    onDownloadAllTracks: handleDownloadAllTracks,
+  })
 
   return {
     tracks,
     selectedTrackId,
     metadataEditorTab,
     isRestoringTracks,
+    isRestoreReloadAvailable,
     isSaving,
     isSaveBlocked:
       isSaving || isDownloading || hasPendingReads || isClearingTracks || Boolean(removingTrackId),
@@ -757,6 +897,8 @@ export function useHomeScreenHook() {
     isClearTracksBlocked:
       isSaving || isDownloading || hasPendingReads || isClearingTracks || Boolean(removingTrackId),
     storageError,
+    metadataEditor,
+    handleReloadPage: () => window.location.reload(),
     handleAddTracks,
     handleClearTracks,
     handleDownloadAllTracks,

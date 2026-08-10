@@ -34,6 +34,9 @@ export function TrackUploadInput({
         multiple
         disabled={disabled}
         className="hidden"
+        onClick={(event) => {
+          event.currentTarget.value = ''
+        }}
         onChange={(event) => {
           const fileList = event.currentTarget.files
 

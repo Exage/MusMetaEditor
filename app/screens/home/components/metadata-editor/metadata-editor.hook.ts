@@ -76,6 +76,9 @@ export function useMetadataEditorHook({
   const [albumCover, setAlbumCover] = useState<AlbumCover | null>(null)
   const [albumValidationError, setAlbumValidationError] = useState<string | null>(null)
   const [batchValidationError, setBatchValidationError] = useState<string | null>(null)
+  const [bulkAlbumSyncSetting, setBulkAlbumSyncSetting] = useState<
+    keyof TrackAlbumSyncSettings | null
+  >(null)
   const [trackAlbumSyncSettings, setTrackAlbumSyncSettings] = useState<
     Record<string, TrackAlbumSyncSettings>
   >({})
@@ -148,6 +151,34 @@ export function useMetadataEditorHook({
     })
   }, [tracks])
 
+  const resetMetadataEditor = () => {
+    const emptyAlbumMetadataValues = createAlbumMetadataValues()
+
+    if (albumMetadataSyncTimerRef.current !== null) {
+      window.clearTimeout(albumMetadataSyncTimerRef.current)
+      albumMetadataSyncTimerRef.current = null
+    }
+
+    for (const previewUrl of individualCoverPreviewUrlsRef.current.values()) {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl)
+      }
+    }
+
+    albumMetadataValuesRef.current = emptyAlbumMetadataValues
+    albumCoverRef.current = null
+    trackAlbumSyncSettingsRef.current = {}
+    individualCoverOperationsRef.current.clear()
+    individualCoverPreviewUrlsRef.current.clear()
+    setAlbumMetadataValues(emptyAlbumMetadataValues)
+    setAlbumCover(null)
+    setAlbumValidationError(null)
+    setBatchValidationError(null)
+    setBulkAlbumSyncSetting(null)
+    setTrackAlbumSyncSettings({})
+    setIndividualCoverPreviewUrls({})
+  }
+
   useEffect(() => {
     onSaveRef.current = onSave
   }, [onSave])
@@ -172,6 +203,8 @@ export function useMetadataEditorHook({
 
   const enqueueSaveTask = (saveTask: () => Promise<void>) => {
     albumSyncQueueRef.current = albumSyncQueueRef.current.then(saveTask, saveTask)
+
+    return albumSyncQueueRef.current
   }
 
   const updateIndividualCoverPreview = (trackId: string, coverFile: File | null) => {
@@ -276,7 +309,7 @@ export function useMetadataEditorHook({
       }
     }
 
-    enqueueSaveTask(saveSyncedTracks)
+    return enqueueSaveTask(saveSyncedTracks)
   }
 
   const rememberIndividualCover = async (
@@ -382,7 +415,7 @@ export function useMetadataEditorHook({
       }
     }
 
-    enqueueSaveTask(saveIndividualCover)
+    return enqueueSaveTask(saveIndividualCover)
   }
 
   const setTrackAlbumSyncSetting = (
@@ -420,6 +453,72 @@ export function useMetadataEditorHook({
     if (checked) {
       setAlbumValidationError(null)
       enqueueAlbumSync('metadata', new Set([trackId]))
+    }
+  }
+
+  const toggleAllTrackAlbumSyncSettings = async (setting: keyof TrackAlbumSyncSettings) => {
+    const successfulTracks = tracksRef.current.filter(
+      (track): track is SuccessfulTrackReadItem => track.status === 'success'
+    )
+
+    if (successfulTracks.length === 0 || bulkAlbumSyncSetting !== null) {
+      return
+    }
+
+    setBulkAlbumSyncSetting(setting)
+    setAlbumValidationError(null)
+
+    try {
+      const shouldEnable = successfulTracks.some(
+        (track) =>
+          !(trackAlbumSyncSettingsRef.current[track.id] ??
+            getDefaultTrackAlbumSyncSettings(tracksRef.current.length))[setting]
+      )
+
+      if (setting === 'useAlbumCover' && shouldEnable) {
+        for (const track of successfulTracks) {
+          await rememberIndividualCover(track)
+        }
+      }
+
+      const nextSettings = { ...trackAlbumSyncSettingsRef.current }
+      const targetTrackIds = new Set<string>()
+
+      for (const track of successfulTracks) {
+        nextSettings[track.id] = {
+          ...(nextSettings[track.id] ?? getDefaultTrackAlbumSyncSettings(tracksRef.current.length)),
+          [setting]: shouldEnable,
+        }
+        targetTrackIds.add(track.id)
+      }
+
+      trackAlbumSyncSettingsRef.current = nextSettings
+      setTrackAlbumSyncSettings(nextSettings)
+
+      if (shouldEnable) {
+        await enqueueAlbumSync(
+          setting === 'useAlbumMetadata' ? 'metadata' : 'cover',
+          targetTrackIds
+        )
+      } else if (setting === 'useAlbumCover') {
+        for (const track of successfulTracks) {
+          const individualCoverOperation = individualCoverOperationsRef.current.get(track.id)
+
+          if (individualCoverOperation) {
+            await restoreIndividualCover(track.id, individualCoverOperation)
+          }
+        }
+      }
+    } catch (error) {
+      if (isMountedRef.current) {
+        setAlbumValidationError(
+          error instanceof Error ? error.message : 'Failed to apply album changes'
+        )
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setBulkAlbumSyncSetting(null)
+      }
     }
   }
 
@@ -596,14 +695,29 @@ export function useMetadataEditorHook({
     }
   }
 
+  const successfulTracks = tracks.filter(
+    (track): track is SuccessfulTrackReadItem => track.status === 'success'
+  )
+  const allTracksUseAlbumMetadata =
+    successfulTracks.length > 0 &&
+    successfulTracks.every((track) => getTrackAlbumSyncSettings(track.id).useAlbumMetadata)
+  const allTracksUseAlbumCover =
+    successfulTracks.length > 0 &&
+    successfulTracks.every((track) => getTrackAlbumSyncSettings(track.id).useAlbumCover)
+
   return {
     albumMetadataValues,
     albumCoverPreviewUrl: albumCover?.previewUrl ?? null,
     individualCoverPreviewUrls,
     albumValidationError,
     batchValidationError,
+    bulkAlbumSyncSetting,
+    allTracksUseAlbumMetadata,
+    allTracksUseAlbumCover,
+    resetMetadataEditor,
     getTrackAlbumSyncSettings,
     setTrackAlbumSyncSetting,
+    toggleAllTrackAlbumSyncSettings,
     handleIndividualCoverChange,
     handleAlbumMetadataChange,
     handleAlbumMetadataBlur,
@@ -613,3 +727,5 @@ export function useMetadataEditorHook({
     handleDownloadAllTracks,
   }
 }
+
+export type MetadataEditorHookResult = ReturnType<typeof useMetadataEditorHook>

@@ -1,3 +1,4 @@
+import { logger } from '@/app/shared/utils'
 import type {
   AudioProcessingArchiveResult,
   AudioProcessingCoverOperation,
@@ -43,12 +44,12 @@ export class AudioProcessingWorkerClient {
 
   constructor() {
     this.worker = this.createWorker()
-    console.info('[Audio worker client] initialized')
+    logger.info('[Audio worker client] initialized')
   }
 
   read(file: File): Promise<AudioProcessingReadResult> {
     if (this.isDisposed) {
-      console.warn('[Audio worker client] read rejected: client is disposed')
+      logger.warn('[Audio worker client] read rejected: client is disposed')
 
       return Promise.reject(new Error('Audio worker is disposed'))
     }
@@ -56,7 +57,7 @@ export class AudioProcessingWorkerClient {
     this.cancel()
 
     const jobId = createJobId('read')
-    console.info('[Audio worker client] read requested', { jobId })
+    logger.info('[Audio worker client] read requested', { jobId })
 
     return new Promise<AudioProcessingReadResult>((resolve, reject) => {
       this.pendingJob = { jobId, requestType: 'read', resolve, reject }
@@ -68,7 +69,7 @@ export class AudioProcessingWorkerClient {
       }
 
       this.worker.postMessage(message)
-      console.info('[Audio worker client] read posted', { jobId })
+      logger.info('[Audio worker client] read posted', { jobId })
     })
   }
 
@@ -127,10 +128,26 @@ export class AudioProcessingWorkerClient {
       return
     }
 
-    console.warn('[Audio worker client] cancelling active job', { jobId: this.pendingJob.jobId })
+    logger.warn('[Audio worker client] cancelling active job', { jobId: this.pendingJob.jobId })
     this.pendingJob.reject(new Error('Audio processing was cancelled'))
     this.pendingJob = null
 
+    this.worker.terminate()
+    this.worker = this.createWorker()
+  }
+
+  restart() {
+    if (this.isDisposed) {
+      logger.warn('[Audio worker client] restart skipped: client is disposed')
+      return
+    }
+
+    logger.warn('[Audio worker client] restarting after page restore', {
+      hadPendingJob: Boolean(this.pendingJob),
+      pendingRequestType: this.pendingJob?.requestType ?? null,
+    })
+    this.pendingJob?.reject(new Error('Audio worker was restarted'))
+    this.pendingJob = null
     this.worker.terminate()
     this.worker = this.createWorker()
   }
@@ -141,7 +158,7 @@ export class AudioProcessingWorkerClient {
     }
 
     this.isDisposed = true
-    console.info('[Audio worker client] disposing')
+    logger.info('[Audio worker client] disposing')
     this.pendingJob?.reject(new Error('Audio worker was disposed'))
     this.pendingJob = null
     this.worker.terminate()
@@ -151,13 +168,13 @@ export class AudioProcessingWorkerClient {
     const worker = new Worker(new URL('./audio-processing.worker.ts', import.meta.url), {
       type: 'module',
     })
-    console.info('[Audio worker client] worker created')
+    logger.info('[Audio worker client] worker created')
 
     worker.onmessage = (event: MessageEvent<AudioProcessingWorkerResponse>) => {
       const message = event.data
 
       if (this.worker !== worker || !this.pendingJob) {
-        console.warn('[Audio worker client] ignored response without active job')
+        logger.warn('[Audio worker client] ignored response without active job')
 
         return
       }
@@ -165,7 +182,7 @@ export class AudioProcessingWorkerClient {
       const pendingJob = this.pendingJob
 
       if (message.jobId !== pendingJob.jobId) {
-        console.error('[Audio worker client] invalid response', { jobId: pendingJob.jobId })
+        logger.error('[Audio worker client] invalid response', { jobId: pendingJob.jobId })
         pendingJob.reject(new Error('Audio worker returned an invalid response'))
         this.pendingJob = null
 
@@ -175,7 +192,7 @@ export class AudioProcessingWorkerClient {
       this.pendingJob = null
 
       if (message.type === 'failure') {
-        console.error('[Audio worker client] processing failed', { jobId: pendingJob.jobId })
+        logger.error('[Audio worker client] processing failed', { jobId: pendingJob.jobId })
         pendingJob.reject(new Error(message.error))
 
         return
@@ -186,7 +203,7 @@ export class AudioProcessingWorkerClient {
         message.requestType === 'read' &&
         pendingJob.requestType === 'read'
       ) {
-        console.info('[Audio worker client] read succeeded', { jobId: pendingJob.jobId })
+        logger.info('[Audio worker client] read succeeded', { jobId: pendingJob.jobId })
         pendingJob.resolve(message.result as AudioProcessingReadResult)
 
         return
@@ -212,16 +229,26 @@ export class AudioProcessingWorkerClient {
         return
       }
 
-      console.error('[Audio worker client] invalid response payload', { jobId: pendingJob.jobId })
+      logger.error('[Audio worker client] invalid response payload', { jobId: pendingJob.jobId })
       pendingJob.reject(new Error('Audio worker returned an invalid response'))
     }
 
-    worker.onerror = () => {
-      if (this.worker !== worker) {
+    worker.onerror = (event) => {
+      if (this.worker !== worker || this.isDisposed) {
+        logger.warn('[Audio worker client] ignored worker error after shutdown', {
+          isDisposed: this.isDisposed,
+          isStaleWorker: this.worker !== worker,
+        })
         return
       }
 
-      console.error('[Audio worker client] worker crashed')
+      event.preventDefault()
+      logger.error('[Audio worker client] worker crashed', {
+        message: event.message || 'No worker error message',
+        line: event.lineno,
+        column: event.colno,
+        pendingRequestType: this.pendingJob?.requestType ?? null,
+      })
       this.pendingJob?.reject(new Error('Audio worker crashed'))
       this.pendingJob = null
 
@@ -236,7 +263,7 @@ export class AudioProcessingWorkerClient {
         return
       }
 
-      console.error('[Audio worker client] worker sent an invalid message')
+      logger.error('[Audio worker client] worker sent an invalid message')
       this.pendingJob?.reject(new Error('Audio worker sent an invalid message'))
       this.pendingJob = null
 

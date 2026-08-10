@@ -1,12 +1,10 @@
 'use client'
 
-import type { TrackBatchUpdate, TrackReadItem, TrackSaveResult } from '../../home.types'
-import type { TrackMetadata } from '@/app/shared/interface'
+import type { TrackReadItem } from '../../home.types'
 import { TrackMetadataForm } from './components/track-metadata-form'
 import { AlbumMetadataForm } from './components/album-metadata-form'
 import { Button } from '@/app/shared/components/button'
-import type { AudioProcessingCoverOperation } from '../../workers/audio-processing.types'
-import { useMetadataEditorHook } from './metadata-editor.hook'
+import type { MetadataEditorHookResult } from './metadata-editor.hook'
 import { TabItem } from './components/tab-item'
 
 type MetadataEditorProps = {
@@ -19,14 +17,7 @@ type MetadataEditorProps = {
   isDownloading: boolean
   isDownloadAllBlocked: boolean
   downloadError: string | null
-  onSave: (
-    trackId: string,
-    fileName: string,
-    metadata: TrackMetadata,
-    coverOperation: AudioProcessingCoverOperation,
-    downloadAfterSave: boolean
-  ) => Promise<TrackSaveResult | null>
-  onDownloadAllTracks: (updates: TrackBatchUpdate[]) => Promise<void>
+  editor: MetadataEditorHookResult
   onTabChange: (tab: 'single' | 'album') => void
 }
 
@@ -40,8 +31,7 @@ export function MetadataEditor({
   isDownloading,
   isDownloadAllBlocked,
   downloadError,
-  onSave,
-  onDownloadAllTracks,
+  editor,
   onTabChange,
 }: MetadataEditorProps) {
   const {
@@ -59,11 +49,7 @@ export function MetadataEditor({
     handleRemoveAlbumCover,
     handleSaveTrack,
     handleDownloadAllTracks,
-  } = useMetadataEditorHook({
-    tracks,
-    onSave,
-    onDownloadAllTracks,
-  })
+  } = editor
   const successfulTracks = tracks.filter(
     (track): track is Extract<TrackReadItem, { status: 'success' }> => track.status === 'success'
   )

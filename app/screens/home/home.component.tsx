@@ -14,7 +14,9 @@ export function HomeScreen() {
     tracks,
     selectedTrackId,
     metadataEditorTab,
+    metadataEditor,
     isRestoringTracks,
+    isRestoreReloadAvailable,
     isSaving,
     isSaveBlocked,
     saveError,
@@ -28,12 +30,16 @@ export function HomeScreen() {
     storageError,
     handleAddTracks,
     handleClearTracks,
-    handleDownloadAllTracks,
     handleMetadataEditorTabChange,
+    handleReloadPage,
     handleRemoveTrack,
-    handleSaveTrack,
     handleSelectTrack,
   } = useHomeScreenHook()
+  const isBulkAlbumSyncing = metadataEditor.bulkAlbumSyncSetting !== null
+  const isAlbumSyncForAllBlocked =
+    isSaveBlocked ||
+    isBulkAlbumSyncing ||
+    tracks.filter((track) => track.status === 'success').length < 2
 
   return (
     <div className="flex-1 flex flex-col py-10">
@@ -53,8 +59,13 @@ export function HomeScreen() {
             </p>
           )}
           {tracks.length === 0 && isRestoringTracks && (
-            <div className="mx-auto w-full max-w-3xl rounded-3xl border-2 border-dashed border-gray-700 p-8 text-center text-sm text-gray-400">
-              Restoring saved tracks...
+            <div className="mx-auto flex w-full max-w-3xl flex-col items-center rounded-3xl border-2 border-dashed border-gray-700 p-8 text-center text-sm text-gray-400">
+              <span>Restoring saved tracks...</span>
+              {isRestoreReloadAvailable && (
+                <ButtonSecondary className="mt-4" variant="warning" onClick={handleReloadPage}>
+                  Reload page
+                </ButtonSecondary>
+              )}
             </div>
           )}
           {tracks.length === 0 && !isRestoringTracks && (
@@ -66,13 +77,41 @@ export function HomeScreen() {
           {tracks.length > 0 && (
             <div className="w-full grid grid-cols-[1fr_390px] gap-4">
               <div className="flex flex-col gap-4">
-                <div className="flex gap-4">
+                <div className="flex flex-wrap gap-4">
                   <ButtonSecondary
                     variant="danger"
-                    disabled={isClearTracksBlocked}
+                    disabled={isClearTracksBlocked || isBulkAlbumSyncing}
                     onClick={handleClearTracks}
                   >
                     {isClearingTracks ? 'Clearing...' : 'Clear all tracks'}
+                  </ButtonSecondary>
+                  <ButtonSecondary
+                    variant="accent"
+                    aria-pressed={metadataEditor.allTracksUseAlbumMetadata}
+                    disabled={isAlbumSyncForAllBlocked}
+                    onClick={() =>
+                      void metadataEditor.toggleAllTrackAlbumSyncSettings('useAlbumMetadata')
+                    }
+                  >
+                    {metadataEditor.bulkAlbumSyncSetting === 'useAlbumMetadata'
+                      ? 'Applying album metadata...'
+                      : metadataEditor.allTracksUseAlbumMetadata
+                        ? 'Disable album metadata for all'
+                        : 'Use album metadata for all'}
+                  </ButtonSecondary>
+                  <ButtonSecondary
+                    variant="info"
+                    aria-pressed={metadataEditor.allTracksUseAlbumCover}
+                    disabled={isAlbumSyncForAllBlocked}
+                    onClick={() =>
+                      void metadataEditor.toggleAllTrackAlbumSyncSettings('useAlbumCover')
+                    }
+                  >
+                    {metadataEditor.bulkAlbumSyncSetting === 'useAlbumCover'
+                      ? 'Applying album cover...'
+                      : metadataEditor.allTracksUseAlbumCover
+                        ? 'Disable album cover for all'
+                        : 'Use album cover for all'}
                   </ButtonSecondary>
                 </div>
                 {tracks.map((track) => (
@@ -80,7 +119,7 @@ export function HomeScreen() {
                     key={track.id}
                     track={track}
                     isSelected={track.id === selectedTrackId}
-                    isRemoveDisabled={isTrackRemovalBlocked}
+                    isRemoveDisabled={isTrackRemovalBlocked || isBulkAlbumSyncing}
                     isRemoving={track.id === removingTrackId}
                     onRemove={handleRemoveTrack}
                     onSelect={handleSelectTrack}
@@ -92,7 +131,7 @@ export function HomeScreen() {
                 <div className="sticky top-4 flex flex-col gap-4">
                   <TrackUploadInput
                     label="Add MP3 files"
-                    disabled={isClearingTracks || Boolean(removingTrackId)}
+                    disabled={isClearingTracks || Boolean(removingTrackId) || isBulkAlbumSyncing}
                     onFilesSelected={handleAddTracks}
                   />
                   <MetadataEditor
@@ -100,13 +139,12 @@ export function HomeScreen() {
                     selectedTrackId={selectedTrackId}
                     currentTab={metadataEditorTab}
                     isSaving={isSaving}
-                    isSaveBlocked={isSaveBlocked}
+                    isSaveBlocked={isSaveBlocked || isBulkAlbumSyncing}
                     saveError={saveError}
                     isDownloading={isDownloading}
-                    isDownloadAllBlocked={isDownloadAllBlocked}
+                    isDownloadAllBlocked={isDownloadAllBlocked || isBulkAlbumSyncing}
                     downloadError={downloadError}
-                    onSave={handleSaveTrack}
-                    onDownloadAllTracks={handleDownloadAllTracks}
+                    editor={metadataEditor}
                     onTabChange={handleMetadataEditorTabChange}
                   />
                 </div>
