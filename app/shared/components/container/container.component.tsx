@@ -7,7 +7,7 @@ type ContainerProps = {
 
 export function Container({ children, className }: ContainerProps) {
   return (
-    <div className={mergeClassNames('mx-auto w-full max-w-4xl px-2 sm:px-4', className)}>
+    <div className={mergeClassNames('mx-auto w-full max-w-6xl px-2 sm:px-4', className)}>
       {children}
     </div>
   )

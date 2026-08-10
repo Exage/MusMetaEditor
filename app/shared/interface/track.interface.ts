@@ -15,15 +15,3 @@ export interface TrackMetadata {
   bpm?: number
   language?: string
 }
-
-export interface TrackCover {
-  file?: File
-  previewUrl?: string
-  mimeType?: 'image/jpeg' | 'image/png' | 'image/webp'
-  description?: string
-}
-
-export interface TrackMetadataFormValues {
-  metadata: TrackMetadata
-  cover?: TrackCover
-}
